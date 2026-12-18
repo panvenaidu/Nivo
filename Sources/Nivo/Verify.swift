@@ -1,0 +1,372 @@
+import AppKit
+import NivoKit
+import SwiftUI
+
+extension Runner {
+  func selfTest() async {
+    setvbuf(stdout, nil, _IOLBF, 0)
+    let destination = ProcessInfo.processInfo.environment["APP_SNAPSHOT"].map {
+      URL(fileURLWithPath: $0, isDirectory: true)
+    }
+    let fixture = ProcessInfo.processInfo.environment["APP_INTERACTIVE"] == "1"
+    let quick = ProcessInfo.processInfo.environment["APP_QUICK"] == "1"
+    var failures = 0
+    func check(_ value: Bool, _ text: String) {
+      print((value ? "PASS " : "FAIL ") + text)
+      if !value { failures += 1 }
+    }
+    func wait(_ ms: Int = 120) async { try? await Task.sleep(for: .milliseconds(ms)) }
+    func shot(_ window: NSWindow, _ title: String) async {
+      guard let destination, let view = window.contentView else { return }
+      try? FileManager.default.createDirectory(at: destination, withIntermediateDirectories: true)
+      await wait(175)
+      window.displayIfNeeded()
+      view.layoutSubtreeIfNeeded()
+      let url = destination.appendingPathComponent(title + ".png")
+      guard let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else {
+        check(false, "Snapshot " + title)
+        return
+      }
+      view.cacheDisplay(in: view.bounds, to: rep)
+      do {
+        guard let data = rep.representation(using: .png, properties: [:]) else {
+          check(false, "Encode " + title)
+          return
+        }
+        try data.write(to: url)
+        print("SNAPSHOT", title, rep.pixelsWide, rep.pixelsHigh)
+      } catch { check(false, error.localizedDescription) }
+    }
+    func key(_ code: UInt16, _ chars: String, _ flags: NSEvent.ModifierFlags = []) {
+      guard
+        let e = NSEvent.keyEvent(
+          with: .keyDown, location: .zero, modifierFlags: flags,
+          timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: launcher.windowNumber,
+          context: nil, characters: chars, charactersIgnoringModifiers: chars, isARepeat: false,
+          keyCode: code)
+      else { return }
+      launcher.sendEvent(e)
+    }
+    let list = await Task.detached { InstalledApp.discover() }.value
+    check(
+      list.count > 10 && Set(list.map(\.id)).count == list.count,
+      "Catalog · \(list.count) unique applications")
+    guard list.count > 10 else { exit(1) }
+    deck.forceMotionOff = !fixture
+    deck.prefs.backdrop = .aurora
+    deck.apply(list)
+    let original = deck.layout
+    check(
+      list.allSatisfy { FileManager.default.fileExists(atPath: $0.url.path) },
+      "All catalog URLs exist")
+    check(
+      list.filter { $0.name == "Calendar" || $0.name == "Clock" }.map { $0.id.lowercased() }
+        .allSatisfy {
+          ["com.apple.ical", "com.apple.clock", "com.apple.mobiletimer"].contains($0)
+        }, "Live icon IDs")
+    var opened: URL?
+    deck.launchOverride = { url in opened = url }
+    let displays = [
+      CGSize(width: 1280, height: 800), CGSize(width: 1440, height: 900),
+      CGSize(width: 1512, height: 982), CGSize(width: 1024, height: 640),  // grid: ok real Mac display sizes
+      CGSize(width: 1920, height: 1080),
+    ]
+    var valid = true
+    for density in Density.allCases {
+      deck.prefs.density = density
+      for size in displays {
+        for folder in [true, false] {
+          let g = Grid(size, deck: deck, folder: folder)
+          valid = valid && g.headerY > 16 && g.dotsY < size.height - 16 && g.edge > 24
+          for i in 0..<(g.columns * g.rows) {
+            let center = g.center(i)
+            valid =
+              valid && g.slot(center) == i && center.y - g.edge / 2 - 14 > 0
+              && g.step.height >= g.edge + 28
+          }
+        }
+      }
+    }
+    check(valid, "Grid dimensions, clipping and hit tests across 30 configurations")
+    deck.prefs.density = .regular
+    deck.history = History(original)
+    if fixture {
+      deck.launchOverride = { [weak self] url in
+        self?.deck.message("Open " + url.deletingPathExtension().lastPathComponent)
+      }
+      hotKey.action = { [weak self] in self?.toggle() }
+      let registered = hotKey.register(.option)
+      check(registered, "Option–Space registered")
+      if !registered { deck.shortcutError = true }
+      installMenu()
+      show()
+      try? await Task.sleep(for: .seconds(180))
+      NSApp.terminate(nil)
+      return
+    }
+    let size = CGSize(width: 1440, height: 900)
+    launcher.setFrame(CGRect(origin: CGPoint(x: 0, y: 0), size: size), display: false)
+    deck.safeTop = 28
+    deck.safeBottom = 72
+    deck.shown = true
+    deck.visibility = true
+    hostLauncher()
+    launcher.alphaValue = 0
+    launcher.makeKeyAndOrderFront(nil)
+    NSApp.activate(ignoringOtherApps: true)
+    await wait(300)
+    check(launcher.frame.size == size, "Launcher takes requested dimensions")
+    await shot(launcher, "home")
+    let g = Grid(size, deck: deck, folder: false)
+    let first = list[0].id
+    let second = list[1].id
+    // Route events through this window only. The launch sink above prevents
+    // dispatching a real app while checking the SwiftUI gesture handlers.
+    func mouse(_ kind: NSEvent.EventType, _ point: CGPoint) {
+      let location = CGPoint(x: point.x, y: size.height - point.y)
+      if let e = NSEvent.mouseEvent(
+        with: kind, location: location, modifierFlags: [],
+        timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: launcher.windowNumber,
+        context: nil, eventNumber: 1, clickCount: 1, pressure: kind == .leftMouseUp ? 0 : 1)
+      {
+        launcher.sendEvent(e)
+      }
+    }
+    func click(_ pos: CGPoint) async {
+      mouse(.leftMouseDown, pos)
+      await wait(35)
+      mouse(.leftMouseUp, pos)
+      await wait(80)
+    }
+    func drag(_ a: CGPoint, _ b: CGPoint) async {
+      mouse(.leftMouseDown, a)
+      await wait(50)
+      for i in 1...8 {
+        let t = CGFloat(i) / 8
+        mouse(.leftMouseDragged, CGPoint(x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t))
+        await wait(28)
+      }
+      mouse(.leftMouseUp, b)
+      await wait(100)
+    }
+    opened = nil
+    await click(g.center(2))
+    check(opened == list[2].url, "Pointer click activates the correct icon")
+    opened = nil
+    await drag(g.center(0), g.center(1))
+    check(
+      deck.folder != nil && deck.renaming && opened == nil,
+      "Pointer drag onto another icon opens a folder")
+    if let created = deck.folder {
+      // SwiftUI mounts the name field after the drop. Wait for its field editor
+      // before sending keys, even when the first layout pass takes extra time.
+      func editingFolder() -> Bool {
+        guard let editor = launcher.firstResponder as? NSTextView else { return false }
+        return editor.string == deck.title(created)
+      }
+      for _ in 0..<60 {
+        if editingFolder() { break }
+        await wait(25)
+      }
+      check(editingFolder(), "New folder receives keyboard focus")
+      key(0, "a", .command)
+      for c in "Favorites" {
+        key(0, String(c))
+        await wait(12)
+      }
+      key(36, "\r")
+      for _ in 0..<40 {
+        if !deck.renaming { break }
+        await wait(25)
+      }
+      await wait()
+      check(
+        deck.title(created) == "Favorites" && !deck.renaming,
+        "Typing and Return rename the new folder")
+      let fg = Grid(size, deck: deck, folder: true)
+      opened = nil
+      await click(fg.center(0))
+      check(opened == list[1].url, "Folder click routes to the correct child")
+      await drag(fg.center(0), CGPoint(x: fg.rect.maxX + 64, y: fg.rect.midY))
+      check(
+        deck.folder == nil && deck.visible.contains(second),
+        "Pointer drag out of folder returns an app to the grid")
+      if deck.folder == nil {
+        deck.openFolder(created)
+        await wait()
+      }
+      key(53, "\u{1b}")
+      await wait()
+      check(deck.folder == nil && deck.shown, "Escape steps out of folder")
+    }
+    deck.history = History(original)
+    deck.clearModes()
+    await wait()
+    if deck.count > 1 {
+      await click(g.dot(1, count: deck.count))
+      check(deck.page == 1, "Pointer changes page via dots")
+      deck.changePage(0)
+      await wait()
+    }
+    let edge = CGPoint(x: g.center(1).x + g.edge * 0.56, y: g.center(1).y)
+    await drag(g.center(0), edge)
+    check(
+      deck.visible[1] == first && deck.layout.folders.isEmpty,
+      "Pointer drop between tiles reorders them")
+    deck.history = History(original)
+    await wait()
+    if deck.count > 1 {
+      await drag(g.center(0), g.dot(1, count: deck.count))
+      check(
+        deck.page == 1 && deck.visible.contains(first),
+        "Pointer drop on a dot moves apps across pages")
+      deck.history = History(original)
+      deck.page = 0
+      await wait()
+    }
+    var didClose = false
+    let closeAction = deck.close
+    deck.close = { didClose = true }
+    await click(CGPoint(x: 32, y: size.height / 2))
+    check(didClose, "Empty space dismisses the launcher")
+    deck.close = closeAction
+    deck.refreshToken += 1
+    await wait()
+    key(125, "\u{f701}")
+    key(124, "\u{f703}")
+    key(36, "\r")
+    check(opened == list[1].url, "Arrow keys and Return route to the selected application")
+    deck.selection = nil
+    for char in "safrai" { key(0, String(char)) }
+    await wait()
+    check(
+      deck.query == "safrai" && deck.results.first?.lowercased() == "com.apple.safari",
+      "Keystrokes and typo search")
+    await shot(launcher, "search")
+    key(53, "\u{1b}")
+    check(!deck.searching, "Escape clears search")
+    launcher.scroll(x: -100, y: 0, phase: .began, momentum: [], precise: true, time: 10)
+    launcher.scroll(x: -125, y: 0, phase: .changed, momentum: [], precise: true, time: 10.02)
+    launcher.scroll(x: -140, y: 0, phase: [], momentum: .changed, precise: true, time: 10.1)
+    check(deck.page == min(1, deck.count - 1), "Single page per swipe, momentum ignored")
+    deck.changePage(0)
+    deck.drop(Carry(id: first, start: g.center(0), point: g.center(1)), grid: g)
+    check(deck.folder != nil && deck.renaming, "Center drop creates an editable folder")
+    guard let group = deck.folder else { exit(1) }
+    await wait()
+    deck.renaming = false
+    await wait()
+    deck.edit { l in
+      l.rename(group, to: "Everyday")
+      for id in list[2...10].map(\.id) { l.group(id, with: group) }
+    }
+    check(deck.count == 2 && deck.visible.count == 9, "Folder displays nine icons with overflow")
+    await shot(launcher, "folder")
+    deck.changePage(1)
+    check(deck.visible.count == 2, "Second folder page")
+    deck.removeFromFolder(first, folder: group)
+    check(deck.folder == nil && deck.visible.contains(first), "Drop out of folder")
+    key(6, "z", .command)
+    check(deck.layout.folders[group]?.apps.contains(first) == true, "Keyboard undo")
+    key(6, "z", [.command, .shift])
+    check(deck.layout.folders[group]?.apps.contains(first) == false, "Keyboard redo")
+    deck.notice = ""
+    key(35, "p", .command)
+    check(deck.overview, "Page overview")
+    await shot(launcher, "pages")
+    deck.clearModes()
+    deck.history = History(original)
+    deck.drop(
+      Carry(
+        id: second, start: g.center(1),
+        point: CGPoint(x: g.center(0).x - g.edge * 0.55, y: g.center(0).y)), grid: g)
+    check(
+      deck.visible[0] == second && deck.layout.folders.isEmpty,
+      "Edge drop reorders without grouping")
+    let testDir = FileManager.default.temporaryDirectory.appendingPathComponent(
+      UUID().uuidString, isDirectory: true)
+    defer { try? FileManager.default.removeItem(at: testDir) }
+    let db = testDir.appendingPathComponent("Library.json")
+    let one = Deck(store: db)
+    one.apply(list)
+    one.edit { $0.hide(first) }
+    let two = Deck(store: db)
+    two.apply(list)
+    check(
+      two.layout.hidden.contains(first) && !two.layout.allApps.contains(first),
+      "Layout survives a fresh library load")
+    try? FileManager.default.removeItem(at: testDir)
+    if !quick && destination != nil {
+      deck.history = History(original)
+      deck.prefs.style = .clear
+      deck.prefs.density = .large
+      deck.prefs.backdrop = .sunset
+      await shot(launcher, "glass")
+      deck.prefs.style = .tinted
+      deck.prefs.density = .compact
+      deck.prefs.backdrop = .graphite
+      await shot(launcher, "tint")
+      deck.query = "zzzzzzz"
+      await shot(launcher, "empty")
+      deck.clearModes()
+      deck.prefs = Preferences()
+      for mode in ["light", "dark"] {
+        for pane in Pane.allCases {
+          let win = NSWindow(
+            contentViewController: NSHostingController(
+              rootView: SettingsView(deck: deck, pane: pane)))
+          win.appearance = NSAppearance(named: mode == "light" ? .aqua : .darkAqua)
+          win.alphaValue = 0
+          win.makeKeyAndOrderFront(nil)
+          await shot(win, pane.rawValue + "-" + mode)
+          win.orderOut(nil)
+        }
+      }
+    }
+    deck.clearModes()
+    deck.prefs = Preferences()
+    deck.forceMotionOff = true
+    if let directory = ProcessInfo.processInfo.environment["NIVO_TEST_PROBE"] {
+      let dir = URL(fileURLWithPath: directory)
+      let probe = InstalledApp(
+        id: "app.nivo.launcher.Probe", url: dir.appendingPathComponent("NivoProbe.app"),
+        name: "NivoProbe", bundleID: "app.nivo.launcher.Probe")
+      deck.clearModes()
+      deck.apply(list + [probe])
+      deck.query = "NivoProbe"
+      check(deck.results.first == probe.id, "Lookup of disposable launch target")
+      deck.launchOverride = nil
+      if deck.results.first == probe.id { key(36, "\r") }
+      let marker = dir.appendingPathComponent("opened.txt")
+      for _ in 0..<60 {
+        if FileManager.default.fileExists(atPath: marker.path), deck.usage[probe.id] == 1 { break }
+        await wait(75)
+      }
+      check(
+        (try? String(contentsOf: marker, encoding: .utf8)) == "opened" && deck.usage[probe.id] == 1,
+        "NSWorkspace opened a separate app and recorded its successful launch")
+      check(!deck.shown, "Launcher dismisses after launch")
+      deck.apply(list)
+    } else {
+      dismiss()
+    }
+    await wait(250)
+    check(!launcher.isVisible, "Dismissal removes the window")
+    if destination != nil {
+      show()
+      await wait(250)
+      check(
+        deck.shown && launcher.isVisible && launcher.frame == pointerScreen?.frame,
+        "Reopen on the active screen")
+      await shot(launcher, "display")
+      showSettings()
+      await wait(250)
+      check(settings?.isVisible == true && !launcher.isVisible, "Settings replaces launcher")
+      settings?.orderOut(nil)
+    }
+    launcher.orderOut(nil)
+    print("RESULT", failures, "failures")
+    if failures > 0 { exit(1) }
+    NSApp.terminate(nil)
+  }
+}

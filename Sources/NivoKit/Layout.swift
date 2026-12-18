@@ -1,0 +1,175 @@
+import Foundation
+
+/// Top-level slots are app IDs or references to groups. A group contains only
+/// real app IDs. This keeps drag operations unambiguous and prevents cycles.
+public struct Group: Codable, Equatable, Sendable {
+  public var name: String
+  public var apps: [String]
+  public init(_ name: String, _ apps: [String]) {
+    self.name = name
+    self.apps = apps
+  }
+}
+
+public struct Layout: Codable, Equatable, Sendable {
+  public var pages: [[String]] = []
+  public var folders: [String: Group] = [:]
+  public var hidden: Set<String> = []
+  public var capacity: Int
+  public init(capacity: Int = 35) { self.capacity = max(1, capacity) }
+  public var allApps: [String] { pages.flatMap { $0 }.flatMap { folders[$0]?.apps ?? [$0] } }
+  public func page(of id: String) -> Int? {
+    pages.firstIndex { row in row.contains { $0 == id || folders[$0]?.apps.contains(id) == true } }
+  }
+
+  public mutating func reconcile(_ available: [String], capacity newSize: Int) {
+    let valid = Set(available)
+    let oldSize = capacity
+    capacity = max(1, newSize)
+    hidden.formIntersection(valid)
+    var seen = hidden
+    var cleaned: [[String]] = []
+    var next: [String: Group] = [:]
+    for row in pages {
+      var output: [String] = []
+      for id in row {
+        if var folder = folders[id], next[id] == nil {
+          folder.apps = folder.apps.filter { valid.contains($0) && seen.insert($0).inserted }
+          if !folder.apps.isEmpty {
+            next[id] = folder
+            output.append(id)
+          }
+        } else if valid.contains(id), seen.insert(id).inserted {
+          output.append(id)
+        }
+      }
+      if !output.isEmpty { cleaned.append(output) }
+    }
+    folders = next
+    pages = oldSize == capacity ? cleaned : [cleaned.flatMap { $0 }]
+    normalize()
+    for id in available where seen.insert(id).inserted { append(id) }
+  }
+
+  mutating func append(_ id: String) {
+    if pages.last?.count ?? capacity >= capacity { pages.append([]) }
+    pages[pages.count - 1].append(id)
+  }
+  mutating func normalize() {
+    for (id, group) in folders where group.apps.isEmpty {
+      folders[id] = nil
+      for index in pages.indices { pages[index].removeAll { $0 == id } }
+    }
+    pages.removeAll(where: { $0.isEmpty })
+    var i = 0
+    while i < pages.count {
+      if pages[i].count > capacity {
+        let extra = Array(pages[i].dropFirst(capacity))
+        pages[i] = Array(pages[i].prefix(capacity))
+        if i + 1 == pages.count { pages.append([]) }
+        pages[i + 1].insert(contentsOf: extra, at: 0)
+      }
+      i += 1
+    }
+  }
+  mutating func detach(_ id: String) {
+    for index in pages.indices { pages[index].removeAll { $0 == id } }
+    for key in Array(folders.keys) where folders[key]?.apps.contains(id) == true {
+      folders[key]?.apps.removeAll { $0 == id }
+    }
+  }
+  public mutating func move(_ id: String, to page: Int, before anchor: String? = nil) {
+    guard page >= 0, page <= pages.count, self.page(of: id) != nil, anchor != id else { return }
+    detach(id)
+    if page == pages.count { pages.append([]) }
+    let pos =
+      anchor.flatMap { pages[page].firstIndex(of: $0) } ?? min(capacity - 1, pages[page].count)
+    pages[page].insert(id, at: pos)
+    normalize()
+  }
+  @discardableResult public mutating func group(
+    _ id: String, with target: String, name: String = "Folder"
+  ) -> String? {
+    guard id != target, folders[id] == nil, page(of: id) != nil,
+      let p = pages.firstIndex(where: { $0.contains(target) })
+    else { return nil }
+    detach(id)
+    let result: String
+    if folders[target] != nil {
+      folders[target]?.apps.append(id)
+      result = target
+    } else {
+      let key = "folder:" + UUID().uuidString
+      folders[key] = Group(name, [target, id])
+      pages[p][pages[p].firstIndex(of: target)!] = key
+      result = key
+    }
+    normalize()
+    return result
+  }
+  public mutating func rename(_ id: String, to text: String) {
+    let name = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    if !name.isEmpty { folders[id]?.name = String(name.prefix(48)) }
+  }
+  public mutating func dissolve(_ id: String) {
+    guard let group = folders[id], let p = page(of: id), let i = pages[p].firstIndex(of: id) else {
+      return
+    }
+    pages[p].replaceSubrange(i...i, with: group.apps)
+    folders[id] = nil
+    normalize()
+  }
+  public mutating func reorder(_ id: String, in folder: String, to index: Int) {
+    guard var items = folders[folder]?.apps, let i = items.firstIndex(of: id) else { return }
+    items.remove(at: i)
+    items.insert(id, at: min(items.count, max(0, index)))
+    folders[folder]?.apps = items
+  }
+  public mutating func hide(_ id: String) {
+    guard folders[id] == nil, page(of: id) != nil else { return }
+    detach(id)
+    hidden.insert(id)
+    normalize()
+  }
+  public mutating func restore(_ id: String) {
+    if hidden.remove(id) != nil { append(id) }
+  }
+  public mutating func movePage(_ from: Int, to: Int) {
+    guard pages.indices.contains(from), pages.indices.contains(to) else { return }
+    let row = pages.remove(at: from)
+    pages.insert(row, at: to)
+  }
+}
+
+public struct History: Sendable {
+  public private(set) var layout: Layout
+  private var previous: [Layout] = []
+  private var future: [Layout] = []
+  public init(_ value: Layout = Layout()) { layout = value }
+  public var canUndo: Bool { !previous.isEmpty }
+  public var canRedo: Bool { !future.isEmpty }
+  public mutating func edit(_ action: (inout Layout) -> Void) {
+    var next = layout
+    action(&next)
+    guard next != layout else { return }
+    previous.append(layout)
+    if previous.count > 50 { previous.removeFirst() }
+    future.removeAll()
+    layout = next
+  }
+  public mutating func undo() {
+    guard let snapshot = previous.popLast() else { return }
+    future.append(layout)
+    layout = snapshot
+  }
+  public mutating func redo() {
+    guard let snapshot = future.popLast() else { return }
+    previous.append(layout)
+    layout = snapshot
+  }
+  public mutating func reconcile(_ ids: [String], capacity: Int) {
+    layout.reconcile(ids, capacity: capacity)
+    for i in previous.indices { previous[i].reconcile(ids, capacity: capacity) }
+    for i in future.indices { future[i].reconcile(ids, capacity: capacity) }
+  }
+}
