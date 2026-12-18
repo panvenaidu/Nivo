@@ -5,7 +5,13 @@
 <p align="center">A full-screen app launcher for macOS, built with SwiftUI and AppKit.</p>
 <p align="center"><a href="#install">Install</a> · <a href="#controls">Controls</a> · <a href="#four-finger-pinch">Four-finger pinch</a> · <a href="#development">Development</a></p>
 
-Press **Option–Space** and start typing, or pick an app directly from the grid. Drag apps into folders and arrange them across pages. Your layout and launch history stay on your Mac.
+## Why I built Nivo
+
+I loved opening Launchpad on my Mac. I’d pinch my thumb and three fingers together, swipe through the pages, and click the app I wanted.
+
+When Apple replaced Launchpad with [Apps in Spotlight](https://support.apple.com/guide/mac-help/mh35840/26/mac/26) in macOS Tahoe 26, I missed that familiar full-screen grid. So I built **Nivo** to bring it back on my own Mac.
+
+I know I wasn’t the only one who loved Launchpad. If you miss it too, I hope Nivo helps.
 
 ![Nivo showing the app grid with search and page controls](docs/preview.png)
 
@@ -23,7 +29,9 @@ The script installs a locally signed app in `~/Applications/Nivo.app`. Quit an e
 
 ## Controls
 
-Click the menu bar grid to show or hide the launcher. Right-click it for Settings, About or Quit. To start automatically, turn on **Settings → General → Open at login**. Leave the app in a stable location before enabling this option.
+Press **Option–Space** or click the menu bar grid to show or hide Nivo. To use the trackpad gesture, [enable four-finger pinch](#four-finger-pinch) in Settings.
+
+Right-click the menu bar grid for Settings, About or Quit. To start automatically, turn on **Settings → General → Open at login**. Leave the app in a stable location before enabling this option.
 
 | Action | How |
 |---|---|
