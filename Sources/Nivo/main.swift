@@ -5,7 +5,11 @@ import SwiftUI
 
 @MainActor
 final class Runner: NSObject, NSApplicationDelegate, NSWindowDelegate {
-  let test = CommandLine.arguments.contains("--selftest")
+  #if NIVO_SELFTEST
+    let test = true
+  #else
+    let test = false
+  #endif
   let deck: Deck
   let catalogWatch = CatalogWatch()
   let trackpad = Trackpad()
@@ -27,9 +31,10 @@ final class Runner: NSObject, NSApplicationDelegate, NSWindowDelegate {
   var cornerEntered = false
   var showWhenReady = false
   override init() {
-    let store = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-      .appendingPathComponent("Nivo", isDirectory: true).appendingPathComponent("Library.json")
-    deck = Deck(store: test ? nil : store)
+    let directory = FileManager.default.urls(
+      for: .applicationSupportDirectory, in: .userDomainMask)[0]
+      .appendingPathComponent("Nivo", isDirectory: true)
+    deck = Deck(store: test ? nil : LibraryStore(directory: directory))
     super.init()
   }
   func applicationDidFinishLaunching(_ notification: Notification) {
@@ -49,10 +54,13 @@ final class Runner: NSObject, NSApplicationDelegate, NSWindowDelegate {
     deck.close = { [weak self] in self?.dismiss() }
     deck.preferences = { [weak self] in self?.showSettings() }
     deck.rescan = { [weak self] in self?.scan(manual: true) }
-    if test {
+    #if NIVO_SELFTEST
       Task { await self.selfTest() }
-      return
-    }
+    #else
+      startLauncher()
+    #endif
+  }
+  private func startLauncher() {
     installMenu()
     catalogWatch.begin { [weak self] in self?.scan() }
     observePowerChanges()
@@ -112,7 +120,8 @@ final class Runner: NSObject, NSApplicationDelegate, NSWindowDelegate {
     dismiss(restore: false)
   }
   @objc func runningChanged() { deck.refreshRunning() }
-  func observePowerChanges(_ workspace: NotificationCenter = NSWorkspace.shared.notificationCenter) {
+  func observePowerChanges(_ workspace: NotificationCenter = NSWorkspace.shared.notificationCenter)
+  {
     for name in [
       NSWorkspace.willSleepNotification, NSWorkspace.screensDidSleepNotification,
       NSWorkspace.sessionDidResignActiveNotification,

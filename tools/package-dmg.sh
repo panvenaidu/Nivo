@@ -9,6 +9,22 @@ mkdir -p .build/dmg
 xcrun swift -swift-version 6 tools/dmg/background.swift
 image="$PWD/.build/dmg/Nivo.dmg"
 dmgbuild -s tools/dmg/settings.py Nivo "$image"
+
+# Local builds use an ad hoc signature. A distribution build can use the
+# same Developer ID identity as the app and submit the signed image to Apple.
+identity=${SIGN_IDENTITY:--}
+if [[ "$identity" == - ]]; then
+  [[ -z "${NOTARY_PROFILE:-}" ]] || { echo "Notarization requires Developer ID." >&2; exit 1; }
+  codesign --sign - --timestamp=none --identifier app.nivo.launcher.dmg "$image"
+else
+  codesign --sign "$identity" --timestamp --identifier app.nivo.launcher.dmg "$image"
+  if [[ -n "${NOTARY_PROFILE:-}" ]]; then
+    xcrun notarytool submit "$image" --keychain-profile "$NOTARY_PROFILE" --wait
+    xcrun stapler staple "$image"
+    xcrun stapler validate "$image"
+  fi
+fi
+codesign --verify --strict "$image"
 hdiutil verify "$image" -quiet
 
 # Check the actual disk image, including any metadata added by Finder tools.
@@ -22,9 +38,5 @@ app="$mount_dir/Nivo.app"
 for cpu in arm64 x86_64; do
   lipo "$app/Contents/MacOS/Nivo" -verify_arch "$cpu"
 done
-codesign --verify --all-architectures --strict --deep "$app"
-if LC_ALL=C grep -aFq "$HOME/" "$app/Contents/MacOS/Nivo"; then
-  echo "Build path found in the release executable." >&2
-  exit 1
-fi
+zsh tools/check-release.sh "$app"
 shasum -a 256 "$image"

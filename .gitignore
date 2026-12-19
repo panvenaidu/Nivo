@@ -10,3 +10,12 @@ Resources/
 *.app/
 *.dSYM/
 Library.json
+*.dmg
+*.p12
+*.p8
+*.key
+*.pem
+*.mobileprovision
+*.provisionprofile
+*.cer
+unreadable-*.json

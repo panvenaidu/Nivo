@@ -1,3 +1,5 @@
+// Compiled only for the isolated UI test bundle.
+#if NIVO_SELFTEST
 import AppKit
 import NivoKit
 import SwiftUI
@@ -286,7 +288,7 @@ extension Runner {
     let testDir = FileManager.default.temporaryDirectory.appendingPathComponent(
       UUID().uuidString, isDirectory: true)
     defer { try? FileManager.default.removeItem(at: testDir) }
-    let db = testDir.appendingPathComponent("Library.json")
+    let db = LibraryStore(directory: testDir)
     let one = Deck(store: db)
     one.apply(list)
     one.edit { $0.hide(first) }
@@ -370,3 +372,4 @@ extension Runner {
     NSApp.terminate(nil)
   }
 }
+#endif

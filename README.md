@@ -25,7 +25,9 @@ I know I wasn’t the only one who loved Launchpad. If you miss it too, I hope N
 2. Drag **Nivo** onto the **Applications** folder. If you're updating, quit Nivo before replacing it.
 3. Eject the Nivo disk image, then open **Nivo** from **Applications**.
 
-**First launch** — Nivo is locally signed and hasn't been notarized by Apple. If macOS says it can't verify Nivo and you trust the download, go to **System Settings → Privacy & Security**, find Nivo under **Security**, and click **Open Anyway**. [Apple explains this warning](https://support.apple.com/en-us/102445).
+**First launch** — Nivo uses Hardened Runtime and a local signature. Apple hasn't verified the developer or notarized this download. If macOS can't verify Nivo, check that you downloaded it from the [official release](https://github.com/panvenaidu/Nivo/releases/latest). Only if you trust that copy, go to **System Settings → Privacy & Security**, find Nivo under **Security**, and click **Open Anyway**. Stop if macOS reports malware or damage. [Apple explains these warnings](https://support.apple.com/en-us/102445).
+
+See [Security](SECURITY.md) to check a download or report a concern privately.
 
 Press **Option–Space** to try it, or [turn on the four-finger pinch](#four-finger-pinch). Nivo works offline without an account.
 
@@ -64,6 +66,8 @@ Nivo releases the trackpad at sleep and reconnects after wake. It retries if the
 
 The app writes its layout, hidden list, settings, new-app markers and launch counts to `~/Library/Application Support/Nivo/Library.json`. No search text or badge contents are saved. Quit before backing up or replacing the file. The catalog reads the standard system, shared and personal Applications directories, selected system utilities and Finder. It identifies apps by bundle identifier, falling back to their path. Multiple copies with the same identifier share a single entry.
 
+Nivo restricts the library folder and file to your macOS account. It also applies these permissions when you upgrade. If Nivo can't read the library safely, it leaves the original file alone. If the JSON can't be decoded, Nivo saves a private recovery copy before starting a fresh layout.
+
 - Clock and Calendar have live artwork. Other icons come from macOS. Glass and Tinted are Nivo treatments. An unavailable or dynamic wallpaper falls back to Aurora. The Dock follows the Mac's auto-hide preference.
 - Dock badges are off by default. They use Accessibility to read status labels that Dock items expose. They can miss apps that supply their own artwork instead of a status label. Only enable them if you want to grant that access.
 - If another program uses Option–Space, right-click the grid in the menu bar and change the shortcut. Open at login is optional. Nivo makes no changes to your system shortcuts or Dock preferences.
@@ -87,14 +91,25 @@ The script installs a locally signed build in `~/Applications/Nivo.app`. Quit an
 ### Test and package
 
 ```sh
-swift test                   # unit tests for layout, search and gestures
+swift test                   # unit tests for storage, layout, search and gestures
 ./build.sh                   # produces .build/Nivo.app
-tools/verify.sh              # run separately while Nivo is closed
+tools/verify.sh              # check the production build and run isolated UI tests
 ```
 
-The UI checks need an unlocked Mac desktop. They use an isolated layout, a separate test bundle identifier to protect the login item, and a temporary local launch target. The verification script saves window snapshots in `shots/`. These may contain names of installed apps and are excluded from Git.
+The UI checks need an unlocked Mac desktop. Only the verification build contains the UI test harness. It uses an isolated layout, a separate bundle identifier to protect the login item, and a temporary launch target. The verification script saves window snapshots in `shots/`. These may contain names of installed apps and are excluded from Git.
 
-To build the universal disk image, install [dmgbuild](https://pypi.org/project/dmgbuild/1.6.7/) 1.6.7 on your PATH and run `tools/package-dmg.sh`. It verifies the mounted app and prints the SHA-256 checksum of `.build/dmg/Nivo.dmg`.
+### Package a universal DMG
+
+Use Python 3.10 or later to install the packaging tools in a virtual environment. The [requirements file](tools/dmg/requirements.txt) pins each version and its hashes.
+
+```sh
+python3 -m venv .build/packaging
+source .build/packaging/bin/activate
+python3 -m pip install --only-binary=:all: --require-hashes -r tools/dmg/requirements.txt
+tools/package-dmg.sh
+```
+
+The script signs the app and disk image locally, checks the mounted app, and prints the SHA-256 digest of `.build/dmg/Nivo.dmg`. Maintainers with an Apple Developer ID Application certificate can set `SIGN_IDENTITY` to that identity and `NOTARY_PROFILE` to an existing `notarytool` Keychain profile. This submits the signed image for notarization and staples the ticket.
 
 ## Implementation notes
 

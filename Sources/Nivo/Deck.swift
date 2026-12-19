@@ -115,31 +115,36 @@ final class Deck {
   var safeBottom: CGFloat = 72
   var refreshToken = 0
   var visibility = false
-  var forceMotionOff = false
+  #if NIVO_SELFTEST
+    var forceMotionOff = false
+    @ObservationIgnored var launchOverride: ((URL) -> Void)?
+  #endif
   @ObservationIgnored private var terms: [Term] = []
   @ObservationIgnored private var icons = [String: NSImage]()
   @ObservationIgnored private var tipTask: Task<Void, Never>?
-  @ObservationIgnored private var saved: URL?
+  @ObservationIgnored private var saved: LibraryStore?
   @ObservationIgnored private var initial: Bool
   @ObservationIgnored var close: () -> Void = {}
   @ObservationIgnored var preferences: () -> Void = {}
   @ObservationIgnored var rescan: () -> Void = {}
   @ObservationIgnored var changed: ((Preferences) -> Void)?
-  @ObservationIgnored var launchOverride: ((URL) -> Void)?
-
-  init(store: URL?) {
+  init(store: LibraryStore?) {
     var payload = Library()
     var isFirst = true
     saved = store
-    if let url = store, FileManager.default.fileExists(atPath: url.path) {
-      do {
-        payload = try JSONDecoder().decode(Library.self, from: Data(contentsOf: url))
-        isFirst = false
-      } catch {
-        let backup = url.deletingLastPathComponent().appendingPathComponent(
-          "unreadable-\(UUID().uuidString).json")
-        do { try FileManager.default.copyItem(at: url, to: backup) } catch { saved = nil }
+    do {
+      if let store, let data = try store.read() {
+        do {
+          payload = try JSONDecoder().decode(Library.self, from: data)
+          isFirst = false
+        } catch {
+          try store.preserveUnreadable(data)
+        }
       }
+    } catch {
+      // Never replace data we could not read or safely preserve.
+      saved = nil
+      notice = "Nivo couldn’t open its library safely. Changes won’t be saved."
     }
     history = History(payload.layout)
     usage = payload.usage
@@ -149,7 +154,10 @@ final class Deck {
     prefs = payload.prefs
   }
   var motion: Bool {
-    prefs.motion && !forceMotionOff && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+    #if NIVO_SELFTEST
+      if forceMotionOff { return false }
+    #endif
+    return prefs.motion && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
   }
   var spring: Animation? { motion ? .spring(duration: 0.33, bounce: 0.10) : nil }
   var layout: NivoKit.Layout { history.layout }
@@ -229,12 +237,10 @@ final class Deck {
     if let selection, !visible.indices.contains(selection) { self.selection = nil }
   }
   func save() {
-    guard let file = saved else { return }
+    guard let saved else { return }
     let value = Library(layout: layout, prefs: prefs, usage: usage, fresh: fresh, page: page)
     do {
-      try FileManager.default.createDirectory(
-        at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-      try JSONEncoder().encode(value).write(to: file, options: .atomic)
+      try saved.save(JSONEncoder().encode(value))
     } catch { message("Couldn’t save your layout on this Mac.") }
   }
   func message(_ text: String) {
@@ -318,10 +324,12 @@ final class Deck {
       return
     }
     guard let app = apps[id] else { return }
-    if let launchOverride {
-      launchOverride(app.url)
-      return
-    }
+    #if NIVO_SELFTEST
+      if let launchOverride {
+        launchOverride(app.url)
+        return
+      }
+    #endif
     close()
     let config = NSWorkspace.OpenConfiguration()
     config.activates = true
