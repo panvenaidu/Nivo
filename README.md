@@ -3,6 +3,10 @@
 </p>
 <h1 align="center">Nivo</h1>
 <p align="center">A full-screen app launcher for macOS, built with SwiftUI and AppKit.</p>
+<p align="center">
+  <a href="https://github.com/panvenaidu/Nivo/releases/latest/download/Nivo.dmg"><img src="docs/download.svg" width="240" height="52" alt="Download Nivo for Mac (.dmg)"></a>
+</p>
+<p align="center">macOS 26 or later · Apple silicon and Intel · <a href="https://github.com/panvenaidu/Nivo/releases/latest">Release notes</a></p>
 <p align="center"><a href="#install">Install</a> · <a href="#controls">Controls</a> · <a href="#four-finger-pinch">Four-finger pinch</a> · <a href="#development">Development</a></p>
 
 ## Why I built Nivo
@@ -17,15 +21,13 @@ I know I wasn’t the only one who loved Launchpad. If you miss it too, I hope N
 
 ## Install
 
-Use a Mac running **macOS 26 or later** with Xcode and Swift 6.2 or later. Nivo was tested on Apple silicon. To build and open your own copy, run these commands in Terminal.
+1. [Download Nivo.dmg](https://github.com/panvenaidu/Nivo/releases/latest/download/Nivo.dmg) and double-click it in Finder.
+2. Drag **Nivo** onto the **Applications** folder. If you're updating, quit Nivo before replacing it.
+3. Eject the Nivo disk image, then open **Nivo** from **Applications**.
 
-```sh
-git clone https://github.com/panvenaidu/Nivo.git
-cd Nivo
-./build.sh --install --open
-```
+**First launch** — Nivo is locally signed and hasn't been notarized by Apple. If macOS says it can't verify Nivo and you trust the download, go to **System Settings → Privacy & Security**, find Nivo under **Security**, and click **Open Anyway**. [Apple explains this warning](https://support.apple.com/en-us/102445).
 
-The script installs a locally signed app in `~/Applications/Nivo.app`. Quit an existing copy before updating it. Nivo has no third-party package dependencies and runs without an account or network service.
+Press **Option–Space** to try it, or [turn on the four-finger pinch](#four-finger-pinch). Nivo works offline without an account.
 
 ## Controls
 
@@ -70,6 +72,20 @@ The app writes its layout, hidden list, settings, new-app markers and launch cou
 
 [Nivo](Sources/Nivo) contains the launcher, settings and macOS integrations. [NivoKit](Sources/NivoKit) contains layout, search and gesture logic. The [Color Grid icon](Icon/AppIcon.icon) uses two SVG layers compiled by Icon Composer's asset tools.
 
+### Build from source
+
+Building from source requires macOS 26 or later, Xcode and Swift 6.2 or later. Nivo has no third-party Swift package dependencies.
+
+```sh
+git clone https://github.com/panvenaidu/Nivo.git
+cd Nivo
+./build.sh --install --open
+```
+
+The script installs a locally signed build in `~/Applications/Nivo.app`. Quit any running copy first. If you already installed the DMG, keep only one copy to avoid duplicate login items.
+
+### Test and package
+
 ```sh
 swift test                   # unit tests for layout, search and gestures
 ./build.sh                   # produces .build/Nivo.app
@@ -77,6 +93,8 @@ tools/verify.sh              # run separately while Nivo is closed
 ```
 
 The UI checks need an unlocked Mac desktop. They use an isolated layout, a separate test bundle identifier to protect the login item, and a temporary local launch target. The verification script saves window snapshots in `shots/`. These may contain names of installed apps and are excluded from Git.
+
+To build the universal disk image, install [dmgbuild](https://pypi.org/project/dmgbuild/1.6.7/) 1.6.7 on your PATH and run `tools/package-dmg.sh`. It verifies the mounted app and prints the SHA-256 checksum of `.build/dmg/Nivo.dmg`.
 
 ## Implementation notes
 

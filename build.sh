@@ -10,13 +10,21 @@ if [[ -z "${NIVO_BUNDLE_ID:-}" && -f "$dest/Contents/Info.plist" ]] &&
    [[ "$(plutil -extract NivoLauncher raw "$dest/Contents/Info.plist" 2>/dev/null)" == true ]]; then
   identifier="$(plutil -extract CFBundleIdentifier raw "$dest/Contents/Info.plist")"
 fi
-swift build -c "$config"
-bin="$(swift build -c "$config" --show-bin-path)/Nivo"
+build_args=(-c "$config")
+if [[ " $* " == *" --universal "* ]]; then
+  build_args+=(--arch arm64 --arch x86_64)
+fi
+swift build "${build_args[@]}"
+bin="$(swift build "${build_args[@]}" --show-bin-path)/Nivo"
 [[ -s Resources/Assets.car && -s Resources/AppIcon.icns && -z "$(find Icon/AppIcon.icon -newer Resources/Assets.car -print -quit)" ]] || tools/make_icon.sh
 app="$PWD/.build/Nivo.app"
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp -X "$bin" "$app/Contents/MacOS/"
+if [[ "$config" == release ]]; then
+  # SwiftPM embeds local object paths in the debug map. Strip before signing.
+  xcrun strip -S -x "$app/Contents/MacOS/Nivo"
+fi
 cp -X Resources/{Assets.car,AppIcon.icns} "$app/Contents/Resources/"
 sed "s/__BUILD__/$(date +%Y%m%d%H%M)/" Info.plist.in > "$app/Contents/Info.plist"
 plutil -replace CFBundleIdentifier -string "$identifier" "$app/Contents/Info.plist"
