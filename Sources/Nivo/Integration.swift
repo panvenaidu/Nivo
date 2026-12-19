@@ -106,11 +106,11 @@ final class LauncherWindow: NSWindow {
   weak var deck: Deck?
   override var canBecomeKey: Bool { true }
   override var canBecomeMain: Bool { true }
-  private var scrollTotal: CGFloat = 0
+  private var swipe: PageSwipe?
+  private var swipePage = 0
+  private var swipeTimeout: Timer?
   private var pinch: CGFloat = 0
   private var lastWheel: TimeInterval = 0
-  private var crossed = false
-  private var reset: Task<Void, Never>?
   override func sendEvent(_ event: NSEvent) {
     guard let deck else {
       super.sendEvent(event)
@@ -118,7 +118,10 @@ final class LauncherWindow: NSWindow {
     }
     switch event.type {
     case .keyDown:
+      if swipe != nil { cancelSwipe() }
       if key(event, deck) { return }
+    case .leftMouseDown, .rightMouseDown:
+      if swipe != nil { cancelSwipe() }
     case .scrollWheel:
       if !deck.overview && !deck.renaming {
         scroll(
@@ -143,42 +146,78 @@ final class LauncherWindow: NSWindow {
     x: CGFloat, y: CGFloat, phase: NSEvent.Phase, momentum: NSEvent.Phase, precise: Bool,
     time: TimeInterval
   ) {
-    guard let deck, momentum.isEmpty else { return }
-    let d = abs(x) > abs(y) ? x : y
-    if !precise || phase.isEmpty {
-      guard time - lastWheel > 0.24, abs(d) > 0 else { return }
-      lastWheel = time
-      deck.changePage(deck.current + (d < 0 ? 1 : -1))
+    guard let deck else { return }
+    guard deck.count > 1 else {
+      if swipe != nil { cancelSwipe() }
       return
     }
-    if phase.contains(.began) || time - lastWheel > 0.32 {
-      scrollTotal = 0
-      crossed = false
+    if !momentum.isEmpty {
+      // Some devices transition directly to momentum without sending ended.
+      if momentum.contains(.began) { finishSwipe(at: time) }
+      return
     }
-    lastWheel = time
-    guard !crossed else { return }
-    scrollTotal += d
-    let block =
-      (scrollTotal > 0 && deck.current == 0) || (scrollTotal < 0 && deck.current == deck.count - 1)
-    if deck.motion { deck.swipe = scrollTotal * (block ? 0.28 : 1) }
-    reset?.cancel()
-    if abs(scrollTotal) > max(46, min(90, frame.width * 0.06)) || phase.contains(.ended)
-      || phase.contains(.cancelled)
-    {
-      let hop = abs(scrollTotal) > 32 && !phase.contains(.cancelled)
-      let next = deck.current + (hop ? (scrollTotal < 0 ? 1 : -1) : 0)
-      deck.changePage(next)
-      crossed = true
-      scrollTotal = 0
+    if !precise || phase.isEmpty {
+      let delta = abs(x) > abs(y) ? x : y
+      guard time - lastWheel > 0.20, delta != 0 else { return }
+      cancelSwipe()
+      lastWheel = time
+      deck.changePage(deck.current + (delta < 0 ? 1 : -1))
+      return
+    }
+    if phase.contains(.cancelled) {
+      finishSwipe(at: time, cancelled: true)
+      return
+    }
+    if phase.contains(.mayBegin) { return }
+    if phase.contains(.began) || (swipe == nil && phase.contains(.changed)) {
+      swipe = PageSwipe()
+      swipePage = deck.current
+    }
+    guard swipe != nil, swipePage == deck.current else {
+      cancelSwipe()
+      return
+    }
+    swipe?.add(x: x, y: y, at: time)
+    if phase.contains(.ended) {
+      finishSwipe(at: time)
+      return
+    }
+    if deck.motion, let swipe {
+      deck.swipe = swipe.translation(page: deck.current, count: deck.count, width: pageWidth)
+    }
+    // Keep one fallback per gesture for devices that omit the final event.
+    if let swipeTimeout {
+      swipeTimeout.fireDate = Date(timeIntervalSinceNow: 0.28)
     } else {
-      reset = Task { [weak self] in
-        try? await Task.sleep(for: .milliseconds(240))
-        if !Task.isCancelled, let self {
-          withAnimation(deck.spring) { deck.swipe = 0 }
-          self.scrollTotal = 0
-        }
-      }
+      let timer = Timer(timeInterval: 0.28, target: self, selector: #selector(expireSwipe),
+        userInfo: nil, repeats: false)
+      swipeTimeout = timer
+      RunLoop.main.add(timer, forMode: .common)
     }
+  }
+  private var pageWidth: CGFloat {
+    guard let deck, deck.folder != nil else { return frame.width }
+    return Grid(frame.size, deck: deck, folder: true).enclosure.width
+  }
+  @objc private func expireSwipe() { finishSwipe(at: ProcessInfo.processInfo.systemUptime) }
+  private func finishSwipe(at time: TimeInterval, cancelled: Bool = false) {
+    guard let deck, let swipe else { return }
+    self.swipe = nil
+    swipeTimeout?.invalidate()
+    swipeTimeout = nil
+    guard deck.current == swipePage, deck.shown else {
+      deck.swipe = 0
+      return
+    }
+    let destination = swipe.destination(page: deck.current, count: deck.count,
+      width: pageWidth, at: time, cancelled: cancelled)
+    deck.changePage(destination)
+  }
+  func cancelSwipe() {
+    swipeTimeout?.invalidate()
+    swipeTimeout = nil
+    swipe = nil
+    deck?.swipe = 0
   }
   func key(_ e: NSEvent, _ deck: Deck) -> Bool {
     let flags = e.modifierFlags.intersection(.deviceIndependentFlagsMask)

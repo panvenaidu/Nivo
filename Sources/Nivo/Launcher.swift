@@ -21,6 +21,7 @@ struct Launcher: View {
   @Bindable var deck: Deck
   @State private var carry: Carry?
   @State private var newName = ""
+  @State private var neighborRadius = 0
   @FocusState private var focus: Field?
   enum Field { case search, name }
   var body: some View {
@@ -198,37 +199,47 @@ struct Launcher: View {
   }
   func pageStack(_ g: Grid) -> some View {
     let last = max(0, deck.count - 1)
-    let indices = min(last, max(0, deck.current - 1))...min(last, deck.current + 1)
+    let first = min(max(0, deck.current - 1), max(0, last - 2))
+    let current = min(last, max(0, deck.current))
+    let indices = max(first, current - neighborRadius)...min(last, first + 2, current + neighborRadius)
+    let stride = g.folder ? g.enclosure.width : g.size.width
     return ZStack {
-      ForEach(Array(indices), id: \.self) { p in
+      ForEach(indices, id: \.self) { p in
         tileLayer(g, index: p)
-          .offset(  // grid: ok interactive swipe
-            x: CGFloat(p - deck.current) * (g.folder ? g.rect.width + 32 : g.size.width)
-              + deck.swipe
-          )
+          .offset(x: CGFloat(p) * stride)  // grid: ok page origin
           .allowsHitTesting(p == deck.current)
           .accessibilityHidden(p != deck.current)
       }
     }
-    .frame(width: g.folder ? g.enclosure.width : g.size.width, height: g.size.height)
+    .modifier(PageTranslation(deck: deck, stride: stride))
+    .frame(width: stride, height: g.size.height)
     .clipped()
     .transition(.opacity)
+    .task {
+      // Commit the opening page first. Prepare neighbors in separate turns.
+      guard neighborRadius < 2 else { return }
+      for n in (neighborRadius + 1)...2 {
+        do { try await Task.sleep(for: .milliseconds(48)) } catch { return }
+        neighborRadius = n
+      }
+    }
   }
   func tileLayer(_ g: Grid, index: Int, home: Bool = false) -> some View {
     let row = deck.slots(index, home: home)
-    let target = carry.flatMap { g.slot($0.point) }
+    let active = index == deck.current && !home
+    let selected = active ? deck.selection : nil
+    let target = active ? carry.flatMap { g.slot($0.point) } : nil
     let offset = g.folder ? (g.size.width - g.enclosure.width) / 2 : 0
     return ZStack(alignment: .topLeading) {
       ForEach(Array(row.enumerated()), id: \.element) { i, id in
         let pos = g.center(i)
-        let active = index == deck.current && !home
-        let over = active && target == i && id != carry?.id
+        let over = target == i && id != carry?.id
         let combine =
           over && !g.folder
           && carry.map { g.middle($0.point, index: i) && deck.layout.folders[$0.id] == nil } == true
         HomeTile(
           deck: deck, id: id, edge: g.edge, width: g.step.width - 8,
-          selected: active && deck.selection == i, highlighted: combine, backgroundOnly: home
+          selected: selected == i, highlighted: combine, backgroundOnly: home
         )
         .opacity(carry?.id == id ? 0.20 : 1)
         .onTapGesture { if carry == nil { deck.activate(id) } }
@@ -282,5 +293,14 @@ struct Launcher: View {
           withAnimation(deck.spring) { deck.drop(item, grid: grid) }
         }
       }
+  }
+}
+
+/// Isolate the interactive translation from the grid's layout dependencies.
+private struct PageTranslation: ViewModifier {
+  let deck: Deck
+  let stride: CGFloat
+  func body(content: Content) -> some View {
+    content.offset(x: deck.swipe - CGFloat(deck.current) * stride)  // grid: ok swipe offset
   }
 }

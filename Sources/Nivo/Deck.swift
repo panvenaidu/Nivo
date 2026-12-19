@@ -107,6 +107,7 @@ final class Deck {
   var notice = ""
   var shortcutError = false
   var pinchError = false
+  var reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
   var loading = true
   var shown = false
   var swipe: CGFloat = 0
@@ -157,7 +158,7 @@ final class Deck {
     #if NIVO_SELFTEST
       if forceMotionOff { return false }
     #endif
-    return prefs.motion && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+    return prefs.motion && !reduceMotion
   }
   var spring: Animation? { motion ? .spring(duration: 0.33, bounce: 0.10) : nil }
   var layout: NivoKit.Layout { history.layout }
@@ -214,6 +215,7 @@ final class Deck {
     terms = entries.map { Term($0.id, $0.name) }
     icons.removeAll()
     history.reconcile(ids, capacity: prefs.density.capacity)
+    history.refreshSuggestedNames(using: apps)
     validate()
     save()
   }
@@ -272,7 +274,7 @@ final class Deck {
   }
   func changePage(_ index: Int) {
     let i = min(count - 1, max(0, index))
-    withAnimation(spring) {
+    withAnimation(motion ? .smooth(duration: 0.24) : nil) {
       swipe = 0
       if folder != nil { folderPage = i } else if searching { resultsPage = i } else { page = i }
       selection = searching && !visible.isEmpty ? 0 : nil
@@ -296,7 +298,11 @@ final class Deck {
     }
   }
   func edit(_ body: (inout NivoKit.Layout) -> Void, follow id: String? = nil) {
-    history.edit(body)
+    let catalog = apps
+    history.edit { layout in
+      body(&layout)
+      layout.refreshSuggestedNames(using: catalog)
+    }
     if let id, let p = layout.page(of: id) { page = p }
     selection = nil
     validate()

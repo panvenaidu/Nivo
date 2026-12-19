@@ -6,7 +6,7 @@
 <p align="center">
   <a href="https://github.com/panvenaidu/Nivo/releases/latest/download/Nivo.dmg"><img src="docs/download.svg" width="240" height="52" alt="Download Nivo for Mac (.dmg)"></a>
 </p>
-<p align="center">macOS 26 or later · Apple silicon and Intel · <a href="https://github.com/panvenaidu/Nivo/releases/latest">Release notes</a></p>
+<p align="center">Nivo 1.1.3 · macOS 26 or later · Apple silicon and Intel · <a href="https://github.com/panvenaidu/Nivo/releases/latest">Release notes</a></p>
 <p align="center"><a href="#install">Install</a> · <a href="#controls">Controls</a> · <a href="#four-finger-pinch">Four-finger pinch</a> · <a href="#development">Development</a></p>
 
 ## Why I built Nivo
@@ -19,10 +19,16 @@ I know I wasn’t the only one who loved Launchpad. If you miss it too, I hope N
 
 ![Nivo showing the app grid with search and page controls](docs/preview.png)
 
+## What’s new in 1.1.3
+
+- **Quicker pinches.** Pinch to open, spread to close, then pinch again without lifting your fingers or waiting for the animation to finish.
+- **Smoother swipes.** Pages follow your fingers until you lift. Swipe back toward where you started to cancel a page change.
+- **Automatic folder names.** Drag one app onto another and Nivo suggests a name such as **Games** or **Productivity**. Press Return to keep it or type your own. Existing folder names stay intact.
+
 ## Install
 
 1. [Download Nivo.dmg](https://github.com/panvenaidu/Nivo/releases/latest/download/Nivo.dmg) and double-click it in Finder.
-2. Drag **Nivo** onto the **Applications** folder. If you're updating, quit Nivo before replacing it.
+2. If you’re updating, quit Nivo from its menu bar icon. Drag **Nivo** onto **Applications** and choose **Replace** if prompted.
 3. Eject the Nivo disk image, then open **Nivo** from **Applications**.
 
 **First launch** — Nivo uses Hardened Runtime and a local signature. Apple hasn't verified the developer or notarized this download. If macOS can't verify Nivo, check that you downloaded it from the [official release](https://github.com/panvenaidu/Nivo/releases/latest). Only if you trust that copy, go to **System Settings → Privacy & Security**, find Nivo under **Security**, and click **Open Anyway**. Stop if macOS reports malware or damage. [Apple explains these warnings](https://support.apple.com/en-us/102445).
@@ -40,8 +46,8 @@ Right-click the menu bar grid for Settings, About or Quit. To start automaticall
 | Action | How |
 |---|---|
 | Open an app | Click it, or start typing a name and press Return. Tab or the arrows change the selection. |
-| Switch pages | Swipe horizontally, scroll, click a dot or press Option and an arrow key. |
-| Make a folder | Drag one icon over the center of another. Type a name and press Return. |
+| Switch pages | Swipe left or right. Reverse before lifting to stay on the current page. You can also scroll, click a dot or press Option and an arrow key. |
+| Make a folder | Drag one icon onto the center of another. Press Return to keep the suggested name, or type your own and press Return. |
 | Edit a folder | Click its name to rename. Drop more icons into it. Swipe for more than nine apps. Drag out to remove. |
 | Reorder icons | Drop beside an icon at the white insertion line. Drop on a page dot to move across pages. |
 | Add a page | Right-click an icon and choose Move to Page → New Page. Empty pages disappear. |
@@ -54,9 +60,11 @@ Right-click the menu bar grid for Settings, About or Quit. To start automaticall
 
 The blue dot marks a newly discovered app. A white dot marks a running app. Search accepts initials, character sequences, and small typos. Successful launches from Nivo help rank results.
 
+Nivo suggests names on your Mac using app categories and identifiers. Grouping Chess and Games suggests **Games**. Video, news and photography apps together suggest **Media**. If only one of two apps has a known category, Nivo suggests that category. Groups with no clear match start as **Folder**. Suggestions can update as you add or remove apps. Nivo keeps custom names and leaves folders from versions before 1.1.3 alone.
+
 ## Four-finger pinch
 
-Enable **Settings → General → Four-finger pinch**. Pinch your thumb and three fingers together to open Nivo, then spread them to close it. If macOS also responds, turn off the competing Apps gesture under **System Settings → Trackpad**.
+Enable **Settings → General → Four-finger pinch**. Pinch your thumb and three fingers together to open Nivo, then spread them to close it. You can reverse direction without lifting your fingers. If macOS also responds, turn off the competing Apps gesture under **System Settings → Trackpad**.
 
 This experimental option is off by default. It uses the private MultitouchSupport interface, which may change with a macOS update. Gesture recognition runs locally and discards the touch frames. The keyboard shortcut and hot corners work independently.
 
@@ -97,6 +105,8 @@ tools/verify.sh              # check the production build and run isolated UI te
 ```
 
 The UI checks need an unlocked Mac desktop. Only the verification build contains the UI test harness. It uses an isolated layout, a separate bundle identifier to protect the login item, and a temporary launch target. The verification script saves window snapshots in `shots/`. These may contain names of installed apps and are excluded from Git.
+
+Run `NIVO_TEST_REOPEN=1 tools/selftest.sh` to exercise quick open and close sequences. Run `NIVO_SWIPE_BENCHMARK=1 tools/selftest.sh` to time 16 scripted swipes on a Mac with at least three compact pages and Reduce Motion off. The benchmark reports display callback intervals and main thread work. Use the Animation Hitches instrument to check rendered motion separately.
 
 ### Package a universal DMG
 

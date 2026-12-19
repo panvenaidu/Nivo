@@ -21,7 +21,8 @@ private nonisolated func receiveFrame(
   _ device: Device?, _ bytes: UnsafeRawPointer?, _ count: Int32, _ time: Double, _ frame: Int32
 ) {
   guard count == 4, let bytes, time.isFinite else {
-    if count < 3 { pinchState.withLock { $0.pinch.clear() } }
+    // Lifting just the thumb ends a four-contact gesture too.
+    pinchState.withLock { $0.pinch.clear() }
     return
   }
   guard let session = pinchState.withLock({ $0.session }) else { return }
@@ -35,7 +36,10 @@ private nonisolated func receiveFrame(
     let y = Double(contact.loadUnaligned(fromByteOffset: 36, as: Float.self))
     guard abs(stamp - time) < 1, phase == 3 || phase == 4,
       (-0.05...1.05).contains(x), (-0.05...1.05).contains(y)
-    else { return }
+    else {
+      if phase > 4 { pinchState.withLock { $0.pinch.clear() } }
+      return
+    }
     let p = SIMD2<Double>(x, y * 0.68)
     total += p
     sumSquares += (p * p).sum()
@@ -47,13 +51,11 @@ private nonisolated func receiveFrame(
     return state.pinch.feed(center: center, radius: spread, at: time)
   }
   guard let result else { return }
-  Task { @MainActor in
+  DispatchQueue.main.async {
     guard pinchState.withLock({ $0.session == session }),
-      let owner = NSApp.delegate as? Runner, owner.deck.prefs.pinch,
-      owner.trackpad.active, owner.settings?.isVisible != true
+      let owner = NSApp.delegate as? Runner, owner.trackpad.active
     else { return }
-    if result == .inward && !owner.deck.shown { owner.show() }
-    if result == .outward && owner.deck.shown { owner.dismiss() }
+    owner.handlePinch(result)
   }
 }
 final class Trackpad: PinchDevice {

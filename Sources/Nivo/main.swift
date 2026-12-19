@@ -26,7 +26,7 @@ final class Runner: NSObject, NSApplicationDelegate, NSWindowDelegate {
   var scanTask: Task<Void, Never>?
   var skyTask: Task<Void, Never>?
   var wallpaperURL: URL?
-  var generation = 0
+  private var dismissal: Task<Void, Never>?
   var lastScan: Date = .distantPast
   var cornerEntered = false
   var showWhenReady = false
@@ -84,6 +84,9 @@ final class Runner: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
     configureCorner()
     let workspace = NSWorkspace.shared.notificationCenter
+    workspace.addObserver(
+      self, selector: #selector(accessibilityChanged),
+      name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
     for name in [
       NSWorkspace.didLaunchApplicationNotification, NSWorkspace.didTerminateApplicationNotification,
     ] {
@@ -104,6 +107,7 @@ final class Runner: NSObject, NSApplicationDelegate, NSWindowDelegate {
     return false
   }
   func applicationWillTerminate(_ n: Notification) {
+    dismissal?.cancel()
     catalogWatch.end()
     NSWorkspace.shared.notificationCenter.removeObserver(self)
     pinchRecovery.stop()
@@ -120,6 +124,10 @@ final class Runner: NSObject, NSApplicationDelegate, NSWindowDelegate {
     dismiss(restore: false)
   }
   @objc func runningChanged() { deck.refreshRunning() }
+  @objc func accessibilityChanged() {
+    deck.reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+    if !deck.motion { launcher.cancelSwipe() }
+  }
   func observePowerChanges(_ workspace: NotificationCenter = NSWorkspace.shared.notificationCenter)
   {
     for name in [
@@ -137,7 +145,13 @@ final class Runner: NSObject, NSApplicationDelegate, NSWindowDelegate {
   }
   @objc func sleepNow() {
     pinchRecovery.stop()
-    if deck.shown { dismiss(restore: false) }
+    if deck.shown {
+      dismiss(restore: false)
+    } else {
+      dismissal?.cancel()
+      launcher.orderOut(nil)
+      launcher.contentView = nil
+    }
   }
   @objc func wakeNow() {
     if deck.prefs.pinch { pinchRecovery.start(afterWake: true) }
@@ -198,10 +212,19 @@ final class Runner: NSObject, NSApplicationDelegate, NSWindowDelegate {
   @objc func toggle() {
     if deck.shown { dismiss() } else { show() }
   }
+  func handlePinch(_ direction: Pinch.Result) {
+    guard deck.prefs.pinch, settings?.isVisible != true else { return }
+    switch direction {
+    case .inward: show()
+    case .outward: dismiss()
+    }
+  }
   func show() {
     guard !deck.shown, let screen = pointerScreen else { return }
     settings?.orderOut(nil)
-    generation += 1
+    dismissal?.cancel()
+    dismissal = nil
+    let reversing = launcher.isVisible && launcher.contentView is NSHostingView<Launcher>
     if !deck.prefs.rememberPage { deck.page = 0 }
     deck.clearModes()
     if !test && Date().timeIntervalSince(lastScan) > 6 { scan() }
@@ -211,8 +234,14 @@ final class Runner: NSObject, NSApplicationDelegate, NSWindowDelegate {
     if launcher.contentView as? NSHostingView<Launcher> == nil { hostLauncher() }
     deck.shown = true
     deck.refreshToken += 1
-    deck.visibility = false
-    launcher.alphaValue = deck.motion ? 0 : 1
+    // Reverse an in-flight fade from its current presentation. Resetting the
+    // opacity here made a rapid reopen flash transparent for another frame.
+    if !reversing {
+      deck.visibility = false
+      launcher.alphaValue = deck.motion ? 0 : 1
+    } else if !deck.motion {
+      launcher.alphaValue = 1
+    }
     NSApp.activate(ignoringOtherApps: true)
     launcher.makeKeyAndOrderFront(nil)
     launcher.orderFrontRegardless()
@@ -228,9 +257,9 @@ final class Runner: NSObject, NSApplicationDelegate, NSWindowDelegate {
   }
   func dismiss(restore: Bool = true) {
     guard deck.shown else { return }
-    generation += 1
-    let token = generation
+    dismissal?.cancel()
     deck.shown = false
+    launcher.cancelSwipe()
     badgesTask?.cancel()
     deck.save()
     let duration = deck.motion && restore ? 0.13 : 0
@@ -241,14 +270,22 @@ final class Runner: NSObject, NSApplicationDelegate, NSWindowDelegate {
         launcher.animator().alphaValue = 0
       }
     }
-    Task {
-      if duration > 0 { try? await Task.sleep(for: .milliseconds(135)) }
-      guard generation == token else { return }
-      launcher.orderOut(nil)
-      deck.clearModes()
-      if restore && NSApp.isActive && settings?.isVisible != true { NSApp.hide(nil) }
-      // Release hidden SwiftUI timers and their drawing graph.
-      launcher.contentView = nil
+    dismissal = Task { [weak self] in
+      if duration > 0 {
+        do { try await Task.sleep(for: .milliseconds(135)) } catch { return }
+      }
+      guard !Task.isCancelled, let self, !self.deck.shown else { return }
+      self.launcher.orderOut(nil)
+      self.deck.clearModes()
+      if restore && NSApp.isActive && self.settings?.isVisible != true { NSApp.hide(nil) }
+      // Reuse the prepared grid during a burst of pinches. Release it promptly
+      // afterwards so hidden clock views and icon layers don't stay alive.
+      if restore {
+        do { try await Task.sleep(for: .milliseconds(1500)) } catch { return }
+      }
+      guard !Task.isCancelled, !self.deck.shown else { return }
+      self.launcher.contentView = nil
+      self.dismissal = nil
     }
   }
   func configureCorner() {

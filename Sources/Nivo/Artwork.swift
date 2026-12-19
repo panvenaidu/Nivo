@@ -148,12 +148,10 @@ struct Artwork: View {
       }
     }
     .frame(width: edge, height: edge)
-    .compositingGroup()
     .clipShape(
       RoundedRectangle(
         cornerRadius: deck.prefs.style == .normal ? 0 : edge * 0.23, style: .continuous)
     )
-    .shadow(color: .black.opacity(miniature ? 0.08 : 0.2), radius: miniature ? 1 : 3, y: 2)
   }
 }
 struct HomeTile: View {
@@ -198,7 +196,6 @@ struct HomeTile: View {
             .lineLimit(1).truncationMode(.middle)
         }
         .foregroundStyle(.white)
-        .shadow(color: .black.opacity(0.8), radius: 2, y: 1)
         .frame(maxWidth: width - 8)
       } else if !backgroundOnly && (fresh || running) {
         Circle().fill(fresh ? Color.cyan : .white).frame(width: 8, height: 8)

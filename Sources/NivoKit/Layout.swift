@@ -5,6 +5,8 @@ import Foundation
 public struct Group: Codable, Equatable, Sendable {
   public var name: String
   public var apps: [String]
+  // Missing in older libraries. Treat their names as user choices.
+  package var automaticName: Bool?
   public init(_ name: String, _ apps: [String]) {
     self.name = name
     self.apps = apps
@@ -88,7 +90,7 @@ public struct Layout: Codable, Equatable, Sendable {
     normalize()
   }
   @discardableResult public mutating func group(
-    _ id: String, with target: String, name: String = "Folder"
+    _ id: String, with target: String, name: String? = nil
   ) -> String? {
     guard id != target, folders[id] == nil, page(of: id) != nil,
       let p = pages.firstIndex(where: { $0.contains(target) })
@@ -100,7 +102,9 @@ public struct Layout: Codable, Equatable, Sendable {
       result = target
     } else {
       let key = "folder:" + UUID().uuidString
-      folders[key] = Group(name, [target, id])
+      var group = Group(name ?? "Folder", [target, id])
+      if name == nil { group.automaticName = true }
+      folders[key] = group
       pages[p][pages[p].firstIndex(of: target)!] = key
       result = key
     }
@@ -109,7 +113,9 @@ public struct Layout: Codable, Equatable, Sendable {
   }
   public mutating func rename(_ id: String, to text: String) {
     let name = text.trimmingCharacters(in: .whitespacesAndNewlines)
-    if !name.isEmpty { folders[id]?.name = String(name.prefix(48)) }
+    guard !name.isEmpty, folders[id]?.name != name else { return }
+    folders[id]?.name = String(name.prefix(48))
+    folders[id]?.automaticName = nil
   }
   public mutating func dissolve(_ id: String) {
     guard let group = folders[id], let p = page(of: id), let i = pages[p].firstIndex(of: id) else {
@@ -171,5 +177,13 @@ public struct History: Sendable {
     layout.reconcile(ids, capacity: capacity)
     for i in previous.indices { previous[i].reconcile(ids, capacity: capacity) }
     for i in future.indices { future[i].reconcile(ids, capacity: capacity) }
+  }
+
+  // A catalog update is not a user edit. Keep undo and redo snapshots in
+  // sync without adding an extra undo step or erasing a custom name.
+  package mutating func refreshSuggestedNames(using catalog: [String: InstalledApp]) {
+    layout.refreshSuggestedNames(using: catalog)
+    for i in previous.indices { previous[i].refreshSuggestedNames(using: catalog) }
+    for i in future.indices { future[i].refreshSuggestedNames(using: catalog) }
   }
 }

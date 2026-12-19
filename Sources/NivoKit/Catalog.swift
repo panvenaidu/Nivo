@@ -5,11 +5,13 @@ public struct InstalledApp: Sendable, Equatable {
   public let url: URL
   public let name: String
   public let bundleID: String
-  public init(id: String, url: URL, name: String, bundleID: String) {
+  public let category: String?
+  public init(id: String, url: URL, name: String, bundleID: String, category: String? = nil) {
     self.id = id
     self.url = url
     self.name = name
     self.bundleID = bundleID
+    self.category = category
   }
   public static let roots = [
     "/System/Applications", "/Applications", NSHomeDirectory() + "/Applications",
@@ -34,7 +36,9 @@ public struct InstalledApp: Sendable, Equatable {
         guard result[id] == nil else { return }
         var name = info.localizedName ?? url.lastPathComponent
         if name.lowercased().hasSuffix(".app") { name.removeLast(4) }
-        result[id] = InstalledApp(id: id, url: url, name: name, bundleID: bid)
+        result[id] = InstalledApp(
+          id: id, url: url, name: name, bundleID: bid,
+          category: bundle.object(forInfoDictionaryKey: "LSApplicationCategoryType") as? String)
       } else if depth > 0, info.isSymbolicLink != true, info.isDirectory == true,
         info.isPackage != true
       {

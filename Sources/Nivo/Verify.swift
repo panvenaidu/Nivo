@@ -49,11 +49,21 @@ extension Runner {
       else { return }
       launcher.sendEvent(e)
     }
-    let list = await Task.detached { InstalledApp.discover() }.value
+    var list = await Task.detached { InstalledApp.discover() }.value
     check(
       list.count > 10 && Set(list.map(\.id)).count == list.count,
       "Catalog · \(list.count) unique applications")
     guard list.count > 10 else { exit(1) }
+    if ProcessInfo.processInfo.environment["NIVO_SWIPE_BENCHMARK"] == "1" {
+      await benchmark(list)
+      return
+    }
+    // If present, drag the same two system apps used in the reference demo.
+    let gameIDs = ["com.apple.chess", "com.apple.games"]
+    let games = gameIDs.compactMap { id in list.first { $0.id.lowercased() == id } }
+    if games.count == 2 && !fixture {
+      list = games + list.filter { !gameIDs.contains($0.id.lowercased()) }
+    }
     deck.forceMotionOff = !fixture
     deck.prefs.backdrop = .aurora
     deck.apply(list)
@@ -160,6 +170,9 @@ extension Runner {
       deck.folder != nil && deck.renaming && opened == nil,
       "Pointer drag onto another icon opens a folder")
     if let created = deck.folder {
+      if games.count == 2 {
+        check(deck.title(created) == "Games", "Chess and Games receive an automatic Games title")
+      }
       // SwiftUI mounts the name field after the drop. Wait for its field editor
       // before sending keys, even when the first layout pass takes extra time.
       func editingFolder() -> Bool {
@@ -171,6 +184,7 @@ extension Runner {
         await wait(25)
       }
       check(editingFolder(), "New folder receives keyboard focus")
+      if games.count == 2 { await shot(launcher, "auto-name") }
       key(0, "a", .command)
       for c in "Favorites" {
         key(0, String(c))
@@ -185,6 +199,12 @@ extension Runner {
       check(
         deck.title(created) == "Favorites" && !deck.renaming,
         "Typing and Return rename the new folder")
+      if games.count == 2 {
+        let snapshot = deck.history
+        deck.edit { $0.group(list[2].id, with: created) }
+        check(deck.title(created) == "Favorites", "Adding an app preserves a manual folder title")
+        deck.history = snapshot
+      }
       let fg = Grid(size, deck: deck, folder: true)
       opened = nil
       await click(fg.center(0))
@@ -207,6 +227,12 @@ extension Runner {
     if deck.count > 1 {
       await click(g.dot(1, count: deck.count))
       check(deck.page == 1, "Pointer changes page via dots")
+      if let target = deck.visible.first, let app = deck.apps[target] {
+        opened = nil
+        await click(g.center(0))
+        check(opened == app.url, "A click on the next page opens its own first app")
+        opened = nil
+      }
       deck.changePage(0)
       await wait()
     }
@@ -249,9 +275,38 @@ extension Runner {
     check(!deck.searching, "Escape clears search")
     launcher.scroll(x: -100, y: 0, phase: .began, momentum: [], precise: true, time: 10)
     launcher.scroll(x: -125, y: 0, phase: .changed, momentum: [], precise: true, time: 10.02)
+    check(deck.page == 0, "Swipe stays interactive until lift")
+    launcher.scroll(x: 0, y: 0, phase: .ended, momentum: [], precise: true, time: 10.05)
     launcher.scroll(x: -140, y: 0, phase: [], momentum: .changed, precise: true, time: 10.1)
     check(deck.page == min(1, deck.count - 1), "Single page per swipe, momentum ignored")
     deck.changePage(0)
+    if deck.count >= 2 {
+      deck.forceMotionOff = false
+      var correct = true
+      for turn in 0..<12 {
+        let t = 11.0 + Double(turn) * 0.09
+        let d: CGFloat = turn % 2 == 0 ? -1 : 1
+        launcher.scroll(x: 30*d, y: 1, phase: .began, momentum: [], precise: true, time: t)
+        launcher.scroll(x: 87*d, y: 0, phase: .changed, momentum: [], precise: true, time: t+0.04)
+        launcher.scroll(x: 0, y: 0, phase: .ended, momentum: [], precise: true, time: t+0.06)
+        launcher.scroll(x: 115*d, y: 0, phase: [], momentum: .began, precise: true, time: t+0.07)
+        correct = correct && deck.page == (turn + 1) % 2 && deck.swipe == 0
+      }
+      check(correct, "Rapid back-and-forth swipes land on every expected page")
+      launcher.scroll(x: -145, y: 0, phase: .began, momentum: [], precise: true, time: 14)
+      launcher.scroll(x: 0, y: 0, phase: .cancelled, momentum: [], precise: true, time: 14.04)
+      check(deck.page == 0 && deck.swipe == 0, "Cancelled swipe restores the current page")
+      launcher.scroll(x: -95, y: 0, phase: .began, momentum: [], precise: true, time: 15)
+      await wait(380)
+      check(deck.page == 1 && deck.swipe == 0, "A missing end event cannot leave the grid offset")
+      deck.forceMotionOff = true
+      deck.changePage(0)
+      launcher.scroll(x: -100, y: 0, phase: .began, momentum: [], precise: true, time: 16)
+      check(deck.swipe == 0, "Reduce Motion avoids interactive page movement")
+      launcher.scroll(x: 0, y: 0, phase: .ended, momentum: [], precise: true, time: 16.07)
+      check(deck.current == 1, "Pages remain reachable with Reduce Motion")
+      deck.changePage(0)
+    }
     deck.drop(Carry(id: first, start: g.center(0), point: g.center(1)), grid: g)
     check(deck.folder != nil && deck.renaming, "Center drop creates an editable folder")
     guard let group = deck.folder else { exit(1) }
@@ -354,6 +409,33 @@ extension Runner {
     }
     await wait(250)
     check(!launcher.isVisible, "Dismissal removes the window")
+    if ProcessInfo.processInfo.environment["NIVO_TEST_REOPEN"] == "1" {
+      deck.forceMotionOff = false
+      deck.prefs.pinch = true
+      deck.launchOverride = { _ in }
+      handlePinch(.inward)
+      await wait(280)
+      let prepared = launcher.contentView
+      handlePinch(.outward)
+      await wait(65)
+      handlePinch(.inward)
+      await wait(235)
+      check(deck.shown && launcher.isVisible && launcher.alphaValue > 0.97,
+            "An interrupted fade cannot hide a reopened launcher")
+      handlePinch(.outward)
+      await wait(230)
+      check(!deck.shown && !launcher.isVisible, "Spread hides the launcher")
+      handlePinch(.inward)
+      await wait(215)
+      check(deck.shown && launcher.isVisible && prepared === launcher.contentView,
+            "Rapid reopen reuses the existing grid")
+      handlePinch(.outward)
+      await wait(1850)
+      check(!deck.shown && !launcher.isVisible && launcher.contentView == nil,
+            "Idle launcher releases the hidden grid")
+      deck.prefs.pinch = false
+      deck.forceMotionOff = true
+    }
     if destination != nil {
       show()
       await wait(250)
