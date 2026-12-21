@@ -58,15 +58,73 @@ extension Runner {
       await benchmark(list)
       return
     }
-    // If present, drag the same two system apps used in the reference demo.
+    if let mode = ProcessInfo.processInfo.environment["NIVO_MOTION_PREVIEW"] {
+      await motionPreview(list, mode: mode)
+      return
+    }
+    let preview = ProcessInfo.processInfo.environment["NIVO_CATALOG_PREVIEW"]
+    if preview == "1" || preview == "system" {
+      if preview == "system" {
+        // Documentation captures only Apple apps on a built-in background.
+        list = list.filter { $0.bundleID.hasPrefix("com.apple.") }
+        deck.prefs.backdrop = .aurora
+        launcher.ignoresMouseEvents = true
+      }
+      deck.launchOverride = { [weak self] url in
+        self?.deck.message("Open " + url.deletingPathExtension().lastPathComponent)
+      }
+      deck.apply(list)
+      if ProcessInfo.processInfo.environment["NIVO_PINCH_PREVIEW"] == "1" {
+        deck.prefs.pinch = true
+        launcher.ignoresMouseEvents = true
+        print("READY", launcher.windowNumber)
+        await wait(1650)
+        for _ in 1...2 {
+          handlePinch(.inward)
+          await wait(550)
+          handlePinch(.outward)
+          await wait(410)
+        }
+        await wait(250)
+        NSApp.terminate(nil)
+        return
+      }
+      show()
+      print("PREVIEW", deck.layout.pages.map(\.count), launcher.windowNumber)
+      try? await Task.sleep(for: .seconds(90))
+      NSApp.terminate(nil)
+      return
+    }
+
+    // Verify the first-run groups before preparing a flat drag fixture.
     let gameIDs = ["com.apple.chess", "com.apple.games"]
     let games = gameIDs.compactMap { id in list.first { $0.id.lowercased() == id } }
-    if games.count == 2 && !fixture {
-      list = games + list.filter { !gameIDs.contains($0.id.lowercased()) }
-    }
     deck.forceMotionOff = !fixture
     deck.prefs.backdrop = .aurora
     deck.apply(list)
+    let grouped = deck.layout
+    let classified = grouped.allApps + grouped.searchOnly + grouped.hidden
+    check(classified.count == list.count && Set(classified) == Set(list.map(\.id)), "Each installed app has exactly one placement")
+    deck.query = " "
+    check(!deck.searching && !deck.visible.isEmpty, "A stray space keeps the grid visible")
+    deck.clearModes()
+    if games.count == 2 {
+      check(grouped.folders[DefaultPlacement.gamesID]?.apps.prefix(2).map({$0.lowercased()}) == gameIDs, "First run groups Chess and Games")
+    }
+    if list.contains(where: {$0.id == "com.apple.TextEdit"}) {
+      check(grouped.folders[DefaultPlacement.otherID]?.apps.contains("com.apple.TextEdit") == true, "TextEdit starts inside Other")
+    }
+    if deck.apps["com.apple.IPAInstaller"] != nil {
+      check(grouped.searchOnly.contains("com.apple.IPAInstaller"), "Installer is available through search only")
+    }
+    if !fixture {
+      if games.count == 2 {
+        list = games + list.filter { !gameIDs.contains($0.id.lowercased()) }
+      }
+      var flat = NivoKit.Layout(capacity: 35)
+      flat.reconcile(list.map(\.id), capacity: 35)
+      deck.history = History(flat)
+    }
     let original = deck.layout
     check(
       list.allSatisfy { FileManager.default.fileExists(atPath: $0.url.path) },
@@ -90,6 +148,12 @@ extension Runner {
         for folder in [true, false] {
           let g = Grid(size, deck: deck, folder: folder)
           valid = valid && g.headerY > 16 && g.dotsY < size.height - 16 && g.edge > 24
+          let last = g.center(g.columns * g.rows - 1)
+          valid = valid && last.y + g.edge / 2 + 14 <= g.dotsY - 16
+          if folder {
+            valid = valid && g.enclosure.minY > g.headerY + 12
+              && g.enclosure.maxY < size.height - g.bottom
+          }
           for i in 0..<(g.columns * g.rows) {
             let center = g.center(i)
             valid =
@@ -121,14 +185,41 @@ extension Runner {
     deck.safeTop = 28
     deck.safeBottom = 72
     deck.shown = true
-    deck.visibility = true
     hostLauncher()
     launcher.alphaValue = 0
     launcher.makeKeyAndOrderFront(nil)
-    NSApp.activate(ignoringOtherApps: true)
     await wait(300)
     check(launcher.frame.size == size, "Launcher takes requested dimensions")
+    deck.history = History(grouped)
     await shot(launcher, "home")
+    if let app = list.first(where: { $0.bundleID.lowercased() == "com.apple.safari" }) ?? list.first {
+      let small = deck.icon(app.id, points: 24)
+      let tile = deck.icon(app.id, points: 120)
+      let large = deck.icon(app.id, points: 148)
+      check(small.size.width == 32 && tile.size.width >= 120 && large.size.width >= 148
+            && small !== tile && tile !== large && tile === deck.icon(app.id, points: 120),
+            "Folder thumbnails and full-size icons have independent caches")
+      let pixels = tile.cgImage(forProposedRect: nil, context: nil, hints: nil)?.width ?? 0
+      let scale = min(2, launcher.backingScaleFactor)
+      check(CGFloat(pixels) >= 120 * scale, "Launcher requests native icon resolution for the display")
+      for style in [Style.clear, .tinted] {
+        let alt = Frost.make(tile, style: style)
+        let px = alt.cgImage(forProposedRect: nil, context: nil, hints: nil)?.width ?? 0
+        check(px >= 240 && alt.size == tile.size, "\(style.rawValue) keeps full Retina artwork")
+      }
+    }
+    let groupedGrid = Grid(size, deck: deck, folder: false)
+    if let slot = deck.visible.firstIndex(of: DefaultPlacement.otherID) {
+      deck.activate(deck.visible[slot])
+      await wait()
+      check(deck.folder == DefaultPlacement.otherID && deck.visible.count <= 9, "Default folder opens on its first page")
+      await shot(launcher, "other")
+      deck.escape()
+      await wait()
+      check(deck.folder == nil && groupedGrid.slot(groupedGrid.center(slot)) == slot, "Default folder returns to its original slot")
+    }
+    deck.history = History(original)
+    await wait()
     let g = Grid(size, deck: deck, folder: false)
     let first = list[0].id
     let second = list[1].id
@@ -161,6 +252,12 @@ extension Runner {
       mouse(.leftMouseUp, b)
       await wait(100)
     }
+    // SwiftUI's TapGesture and DragGesture require an active test application.
+    let previous = NSWorkspace.shared.frontmostApplication
+    NSApp.activate(ignoringOtherApps: true)
+    launcher.makeKeyAndOrderFront(nil)
+    await wait(220)
+    check(NSApp.isActive && launcher.isKeyWindow, "Launcher owns the pointer test window")
     opened = nil
     await click(g.center(2))
     check(opened == list[2].url, "Pointer click activates the correct icon")
@@ -257,6 +354,7 @@ extension Runner {
     deck.close = { didClose = true }
     await click(CGPoint(x: 32, y: size.height / 2))
     check(didClose, "Empty space dismisses the launcher")
+    if NSApp.isActive { _ = previous?.activate() }
     deck.close = closeAction
     deck.refreshToken += 1
     await wait()
@@ -376,6 +474,12 @@ extension Runner {
           win.alphaValue = 0
           win.makeKeyAndOrderFront(nil)
           await shot(win, pane.rawValue + "-" + mode)
+          if pane == .general {
+            deck.prefs.pinch = true
+            deck.prefs.badges = true
+            await shot(win, "General-active-" + mode)
+            deck.prefs = Preferences()
+          }
           win.orderOut(nil)
         }
       }
@@ -409,6 +513,7 @@ extension Runner {
     }
     await wait(250)
     check(!launcher.isVisible, "Dismissal removes the window")
+    launcher.ignoresMouseEvents = true
     if ProcessInfo.processInfo.environment["NIVO_TEST_REOPEN"] == "1" {
       deck.forceMotionOff = false
       deck.prefs.pinch = true
@@ -416,23 +521,34 @@ extension Runner {
       handlePinch(.inward)
       await wait(280)
       let prepared = launcher.contentView
+      check(prepared?.subviews.last?.layer.map { CATransform3DIsIdentity($0.transform) && !$0.shouldRasterize } == true,
+            "Opening settles on the live grid at its original scale")
       handlePinch(.outward)
       await wait(65)
+      if deck.motion {
+        let alpha = prepared?.layer?.presentation()?.opacity ?? -1
+        check(alpha > 0 && alpha < 1, "Spread fades the visible surface")
+      }
       handlePinch(.inward)
-      await wait(235)
-      check(deck.shown && launcher.isVisible && launcher.alphaValue > 0.97,
+      await wait(280)
+      check(deck.shown && launcher.isVisible && (prepared?.layer?.opacity ?? 0) > 0.97,
             "An interrupted fade cannot hide a reopened launcher")
+      check(prepared?.subviews.last?.layer.map { CATransform3DIsIdentity($0.transform) && $0.animation(forKey: "launcherTransition") == nil } == true,
+            "Reversing a pinch leaves no unfinished zoom")
       handlePinch(.outward)
-      await wait(230)
+      await wait(330)
       check(!deck.shown && !launcher.isVisible, "Spread hides the launcher")
       handlePinch(.inward)
       await wait(215)
       check(deck.shown && launcher.isVisible && prepared === launcher.contentView,
             "Rapid reopen reuses the existing grid")
       handlePinch(.outward)
-      await wait(1850)
+      await wait(1950)
       check(!deck.shown && !launcher.isVisible && launcher.contentView == nil,
             "Idle launcher releases the hidden grid")
+      deck.history = History(grouped)
+      deck.page = 0
+      await verifyInteractiveMotion(check)
       deck.prefs.pinch = false
       deck.forceMotionOff = true
     }

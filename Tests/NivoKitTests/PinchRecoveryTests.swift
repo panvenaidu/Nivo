@@ -98,3 +98,20 @@ private final class FakeTrackpad: PinchDevice {
   await pending?.value
   #expect(!pad.active && pad.attempts == 1)
 }
+
+@Test @MainActor func disconnectedLongAfterWake() async {
+  let pad = FakeTrackpad()
+  let recovery = pad.makeRecovery()
+  #expect(!recovery.recoverIfDisconnected())
+  recovery.start()
+  #expect(!recovery.recoverIfDisconnected())
+  await recovery.recovery?.value
+  #expect(!recovery.recoverIfDisconnected())
+  pad.active = false
+  #expect(recovery.recoverIfDisconnected())
+  #expect(!recovery.recoverIfDisconnected())
+  await recovery.recovery?.value
+  #expect(pad.active && pad.attempts == 2)
+  recovery.stop()
+  #expect(!recovery.recoverIfDisconnected())
+}

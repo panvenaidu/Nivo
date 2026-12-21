@@ -17,8 +17,18 @@ public struct Layout: Codable, Equatable, Sendable {
   public var pages: [[String]] = []
   public var folders: [String: Group] = [:]
   public var hidden: Set<String> = []
+  /// Searchable helpers have no tile. Unlike hidden apps, they can be launched by name.
+  public var searchOnly: Set<String> = []
   public var capacity: Int
   public init(capacity: Int = 35) { self.capacity = max(1, capacity) }
+  public init(from decoder: Decoder) throws {
+    let values = try decoder.container(keyedBy: CodingKeys.self)
+    pages = try values.decode([[String]].self, forKey: .pages)
+    folders = try values.decode([String: Group].self, forKey: .folders)
+    hidden = try values.decode(Set<String>.self, forKey: .hidden)
+    searchOnly = try values.decodeIfPresent(Set<String>.self, forKey: .searchOnly) ?? []
+    capacity = max(1, try values.decode(Int.self, forKey: .capacity))
+  }
   public var allApps: [String] { pages.flatMap { $0 }.flatMap { folders[$0]?.apps ?? [$0] } }
   public func page(of id: String) -> Int? {
     pages.firstIndex { row in row.contains { $0 == id || folders[$0]?.apps.contains(id) == true } }
@@ -29,7 +39,9 @@ public struct Layout: Codable, Equatable, Sendable {
     let oldSize = capacity
     capacity = max(1, newSize)
     hidden.formIntersection(valid)
-    var seen = hidden
+    searchOnly.formIntersection(valid)
+    searchOnly.subtract(hidden)
+    var seen = hidden.union(searchOnly)
     var cleaned: [[String]] = []
     var next: [String: Group] = [:]
     for row in pages {
@@ -75,13 +87,16 @@ public struct Layout: Codable, Equatable, Sendable {
     }
   }
   mutating func detach(_ id: String) {
+    searchOnly.remove(id)
     for index in pages.indices { pages[index].removeAll { $0 == id } }
     for key in Array(folders.keys) where folders[key]?.apps.contains(id) == true {
       folders[key]?.apps.removeAll { $0 == id }
     }
   }
   public mutating func move(_ id: String, to page: Int, before anchor: String? = nil) {
-    guard page >= 0, page <= pages.count, self.page(of: id) != nil, anchor != id else { return }
+    guard page >= 0, page <= pages.count, self.page(of: id) != nil || searchOnly.contains(id),
+      anchor != id
+    else { return }
     detach(id)
     if page == pages.count { pages.append([]) }
     let pos =
@@ -92,7 +107,7 @@ public struct Layout: Codable, Equatable, Sendable {
   @discardableResult public mutating func group(
     _ id: String, with target: String, name: String? = nil
   ) -> String? {
-    guard id != target, folders[id] == nil, page(of: id) != nil,
+    guard id != target, folders[id] == nil, page(of: id) != nil || searchOnly.contains(id),
       let p = pages.firstIndex(where: { $0.contains(target) })
     else { return nil }
     detach(id)
@@ -132,7 +147,7 @@ public struct Layout: Codable, Equatable, Sendable {
     folders[folder]?.apps = items
   }
   public mutating func hide(_ id: String) {
-    guard folders[id] == nil, page(of: id) != nil else { return }
+    guard folders[id] == nil, page(of: id) != nil || searchOnly.contains(id) else { return }
     detach(id)
     hidden.insert(id)
     normalize()
@@ -177,6 +192,12 @@ public struct History: Sendable {
     layout.reconcile(ids, capacity: capacity)
     for i in previous.indices { previous[i].reconcile(ids, capacity: capacity) }
     for i in future.indices { future[i].reconcile(ids, capacity: capacity) }
+  }
+
+  package mutating func reconcileCatalog(_ catalog: [InstalledApp], capacity: Int) {
+    layout.reconcileCatalog(catalog, capacity: capacity)
+    for i in previous.indices { previous[i].reconcileCatalog(catalog, capacity: capacity) }
+    for i in future.indices { future[i].reconcileCatalog(catalog, capacity: capacity) }
   }
 
   // A catalog update is not a user edit. Keep undo and redo snapshots in

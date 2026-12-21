@@ -16,6 +16,7 @@ enum Density: String, Codable, CaseIterable {
   var capacity: Int { rows * columns }
 }
 enum Backdrop: String, Codable, CaseIterable {
+  // Keep the storage key used by older layouts.
   case desktop = "Desktop wallpaper"
   case aurora = "Aurora"
   case sunset = "Dusk"
@@ -45,14 +46,25 @@ struct Preferences: Codable, Equatable {
   var density = Density.regular
   var backdrop = Backdrop.desktop
   var style = Style.normal
-  var dim = 0.21
+  var dim = 0.0
   var dock = true
   var labels = true
   var live = true
-  var running = true
+  var running = false
   var badges = false
   var pinch = false
   var motion = true
+  // Optional keys let the synthesized decoder read every existing library.
+  private var zoomOnOpen: Bool?
+  private var feedback: Bool?
+  var flyIn: Bool {
+    get { zoomOnOpen ?? true }
+    set { zoomOnOpen = newValue }
+  }
+  var haptics: Bool {
+    get { feedback ?? true }
+    set { feedback = newValue }
+  }
   var rememberPage = true
   var corner = Corner.none
   var shortcut = Shortcut.option
@@ -63,6 +75,7 @@ struct Library: Codable {
   var usage: [String: Int] = [:]
   var fresh: Set<String> = []
   var page = 0
+  var organizationVersion: Int?
 }
 @Observable
 final class Deck {
@@ -70,7 +83,7 @@ final class Deck {
   var prefs: Preferences {
     didSet {
       if prefs.density != oldValue.density, !apps.isEmpty {
-        history.reconcile(ordered, capacity: prefs.density.capacity)
+        history.reconcileCatalog(catalog, capacity: prefs.density.capacity)
         page = 0
         clearModes()
       }
@@ -89,19 +102,34 @@ final class Deck {
     didSet {
       guard oldValue != query else { return }
       resultsPage = 0
-      if !query.isEmpty {
+      if searching {
         folder = nil
         overview = false
       }
-      results = Term.find(query, in: terms, usage: usage).filter { !layout.hidden.contains($0) }
+      results = findApps()
       selection = results.isEmpty ? nil : 0
     }
   }
+  private func findApps() -> [String] {
+    let hidden = layout.hidden
+    return Term.find(
+      query, in: hidden.isEmpty ? terms : terms.filter { !hidden.contains($0.id) },
+      usage: usage)
+  }
   var results: [String] = []
   var resultsPage = 0
-  var folder: String?
+  var folder: String? {
+    didSet {
+      if folder != oldValue { folderChanged?(folder) }
+    }
+  }
   var folderPage = 0
-  var renaming = false
+  var draftName = ""
+  var renaming = false {
+    didSet {
+      if renaming, !oldValue, let folder { draftName = title(folder) }
+    }
+  }
   var overview = false
   var selection: Int?
   var notice = ""
@@ -111,11 +139,9 @@ final class Deck {
   var loading = true
   var shown = false
   var swipe: CGFloat = 0
-  var wallpaper: NSImage?
   var safeTop: CGFloat = 32
   var safeBottom: CGFloat = 72
   var refreshToken = 0
-  var visibility = false
   #if NIVO_SELFTEST
     var forceMotionOff = false
     @ObservationIgnored var launchOverride: ((URL) -> Void)?
@@ -125,7 +151,11 @@ final class Deck {
   @ObservationIgnored private var tipTask: Task<Void, Never>?
   @ObservationIgnored private var saved: LibraryStore?
   @ObservationIgnored private var initial: Bool
+  @ObservationIgnored private var organizationVersion: Int?
+  @ObservationIgnored var folderChanged: ((String?) -> Void)?
+  @ObservationIgnored var closeFolder: (() -> Bool)?
   @ObservationIgnored var close: () -> Void = {}
+  @ObservationIgnored var closeForLaunch: () -> Void = {}
   @ObservationIgnored var preferences: () -> Void = {}
   @ObservationIgnored var rescan: () -> Void = {}
   @ObservationIgnored var changed: ((Preferences) -> Void)?
@@ -152,6 +182,7 @@ final class Deck {
     fresh = payload.fresh
     page = payload.prefs.rememberPage ? payload.page : 0
     initial = isFirst
+    organizationVersion = payload.organizationVersion
     prefs = payload.prefs
   }
   var motion: Bool {
@@ -162,8 +193,7 @@ final class Deck {
   }
   var spring: Animation? { motion ? .spring(duration: 0.33, bounce: 0.10) : nil }
   var layout: NivoKit.Layout { history.layout }
-  var ordered: [String] { catalog.map(\.id) }
-  var searching: Bool { !query.isEmpty }
+  var searching: Bool { !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
   var columns: Int { folder == nil ? prefs.density.columns : 3 }
   var current: Int { folder != nil ? folderPage : searching ? resultsPage : page }
   var count: Int {
@@ -187,13 +217,19 @@ final class Deck {
   }
   var visible: [String] { slots(current) }
   func title(_ id: String) -> String { layout.folders[id]?.name ?? apps[id]?.name ?? "" }
-  func icon(_ id: String) -> NSImage {
-    let cacheKey = prefs.style.rawValue + "|" + id
-    if let cached = icons[cacheKey] { return cached }
+  /// SwiftUI resolves NSImage at its intrinsic size before resizing a
+  /// composited page. A default 32-point workspace icon looks soft at 120
+  /// points. Size a private copy so AppKit selects the correct Retina artwork.
+  func icon(_ id: String, points: CGFloat = 32) -> NSImage {
+    let side = points <= 32 ? 32 : points <= 128 ? 128 : 160
+    let key = "\(prefs.style.rawValue)|\(side)|\(id)"
+    if let cached = icons[key] { return cached }
     guard let app = apps[id] else { return NSImage() }
-    let original = NSWorkspace.shared.icon(forFile: app.url.resolvingSymlinksInPath().path)
+    let shared = NSWorkspace.shared.icon(forFile: app.url.resolvingSymlinksInPath().path)
+    guard let original = shared.copy() as? NSImage else { return shared }
+    original.size = NSSize(width: side, height: side)
     let image = prefs.style == .normal ? original : Frost.make(original, style: prefs.style)
-    icons[cacheKey] = image
+    icons[key] = image
     return image
   }
   func apply(_ entries: [InstalledApp]) {
@@ -204,17 +240,24 @@ final class Deck {
     }
     guard entries != catalog else { return }
     let ids = entries.map(\.id)
-    if !initial {
-      let known = Set(layout.allApps).union(layout.hidden)
+    let upgrade = !initial && organizationVersion == nil
+    if !initial && !upgrade {
+      let known = Set(layout.allApps).union(layout.hidden).union(layout.searchOnly)
       fresh.formUnion(Set(ids).subtracting(known))
-      fresh.formIntersection(ids)
     }
+    fresh.formIntersection(ids)
     initial = false
     catalog = entries
     apps = Dictionary(uniqueKeysWithValues: entries.map { ($0.id, $0) })
     terms = entries.map { Term($0.id, $0.name) }
     icons.removeAll()
-    history.reconcile(ids, capacity: prefs.density.capacity)
+    let capacity = prefs.density.capacity
+    history.reconcileCatalog(entries, capacity: capacity)
+    if upgrade {
+      history.edit { $0.organize(entries, capacity: capacity, preservingFolders: true) }
+      page = 0
+    }
+    organizationVersion = 1
     history.refreshSuggestedNames(using: apps)
     validate()
     save()
@@ -232,7 +275,7 @@ final class Deck {
       renaming = false
     }
     if searching {
-      results = Term.find(query, in: terms, usage: usage).filter { !layout.hidden.contains($0) }
+      results = findApps()
     }
     resultsPage = min(resultsPage, count - 1)
     folderPage = min(folderPage, count - 1)
@@ -240,7 +283,9 @@ final class Deck {
   }
   func save() {
     guard let saved else { return }
-    let value = Library(layout: layout, prefs: prefs, usage: usage, fresh: fresh, page: page)
+    let value = Library(
+      layout: layout, prefs: prefs, usage: usage, fresh: fresh, page: page,
+      organizationVersion: organizationVersion)
     do {
       try saved.save(JSONEncoder().encode(value))
     } catch { message("Couldn’t save your layout on this Mac.") }
@@ -253,6 +298,17 @@ final class Deck {
       if !Task.isCancelled { self?.notice = "" }
     }
   }
+  func feedback(_ pattern: NSHapticFeedbackManager.FeedbackPattern = .alignment) {
+    guard prefs.haptics else { return }
+    #if NIVO_SELFTEST
+      feedbackCount += 1
+    #else
+      NSHapticFeedbackManager.defaultPerformer.perform(pattern, performanceTime: .now)
+    #endif
+  }
+  #if NIVO_SELFTEST
+    @ObservationIgnored var feedbackCount = 0
+  #endif
   func clearModes() {
     query = ""
     folder = nil
@@ -265,6 +321,8 @@ final class Deck {
   func escape() {
     if renaming {
       renaming = false
+    } else if folder != nil, closeFolder?() == true {
+      return
     } else if folder != nil || searching || overview {
       clearModes()
       refreshToken += 1
@@ -272,9 +330,9 @@ final class Deck {
       close()
     }
   }
-  func changePage(_ index: Int) {
+  func changePage(_ index: Int, animated: Bool = true) {
     let i = min(count - 1, max(0, index))
-    withAnimation(motion ? .smooth(duration: 0.24) : nil) {
+    withAnimation(animated && motion ? .smooth(duration: 0.24) : nil) {
       swipe = 0
       if folder != nil { folderPage = i } else if searching { resultsPage = i } else { page = i }
       selection = searching && !visible.isEmpty ? 0 : nil
@@ -320,9 +378,15 @@ final class Deck {
   }
   func openFolder(_ id: String, rename: Bool = false) {
     clearModes()
-    folder = id
     folderPage = 0
+    folder = id
     renaming = rename
+    feedback(.levelChange)
+  }
+  func finishRename() {
+    guard renaming, let folder else { return }
+    edit { $0.rename(folder, to: draftName) }
+    renaming = false
   }
   func activate(_ id: String) {
     if layout.folders[id] != nil {
@@ -336,9 +400,13 @@ final class Deck {
         return
       }
     #endif
-    close()
+    closeForLaunch()
     let config = NSWorkspace.OpenConfiguration()
-    config.activates = true
+    #if NIVO_SELFTEST
+      config.activates = false
+    #else
+      config.activates = true
+    #endif
     NSWorkspace.shared.openApplication(at: app.url, configuration: config) { [weak self] _, error in
       Task { @MainActor in
         if let error {
@@ -356,7 +424,7 @@ final class Deck {
   }
   func reveal(_ id: String) {
     if let url = apps[id]?.url {
-      close()
+      closeForLaunch()
       NSWorkspace.shared.activateFileViewerSelecting([url])
     }
   }
@@ -365,14 +433,9 @@ final class Deck {
     overview = true
   }
   func reset() {
-    let ids = ordered
+    let entries = catalog
     let size = prefs.density.capacity
-    edit { l in
-      let hidden = l.hidden
-      l = NivoKit.Layout(capacity: size)
-      l.hidden = hidden
-      l.reconcile(ids, capacity: size)
-    }
+    edit { $0.organize(entries, capacity: size, preservingFolders: false) }
     page = 0
     clearModes()
     save()

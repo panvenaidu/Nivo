@@ -109,7 +109,7 @@
   extension Runner {
     func benchmark(_ list: [InstalledApp]) async {
       guard let screen = pointerScreen else { exit(1) }
-      deck.prefs.density = .compact
+      deck.prefs.density = .regular
       deck.prefs.backdrop = .aurora
       deck.forceMotionOff = false
       deck.launchOverride = { _ in }
@@ -130,7 +130,6 @@
       launcher.level = .floating
       launcher.setFrame(screen.frame, display: false)
       deck.shown = true
-      deck.visibility = true
       let t = CACurrentMediaTime()
       hostLauncher()
       launcher.orderFrontRegardless()

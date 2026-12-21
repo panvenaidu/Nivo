@@ -52,7 +52,7 @@ package enum FolderNaming {
       uniqueKeysWithValues: families.flatMap { name, ids in ids.map { ($0, name) } })
   }()
 
-  private static func category(of app: InstalledApp) -> String? {
+  static func category(of app: InstalledApp) -> String? {
     if let name = specific[app.bundleID.lowercased()] { return name }
     let prefix = "public.app-category."
     guard let raw = app.category?.lowercased(), raw.hasPrefix(prefix) else { return nil }

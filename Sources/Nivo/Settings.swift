@@ -42,7 +42,9 @@ struct SettingsView: View {
       }.formStyle(.grouped)
     }
     .frame(
-      width: 548, height: pane == .general && (deck.prefs.pinch || deck.prefs.badges) ? 576 : 492
+      width: 548,
+      height: pane == .appearance
+        ? 548 : (pane == .general && (deck.prefs.pinch || deck.prefs.badges) ? 576 : 492)
     )
     .alert(
       "Nivo", isPresented: Binding(get: { !alert.isEmpty }, set: { if !$0 { alert = "" } })
@@ -73,7 +75,7 @@ struct SettingsView: View {
         Text(
           deck.pinchError
             ? "Waiting for the trackpad. Nivo will retry automatically."
-            : "Pinch in to open, spread to close. Turn off the conflicting Apps gesture in Trackpad settings. Uses a private macOS interface to measure four-finger motion locally."
+            : "Pinch to open or spread to close. Move slowly to preview, then lift to finish. Turn off the competing Apps gesture in Trackpad settings. Four-finger motion is measured locally using a private macOS interface."
         )
         .font(.callout).foregroundStyle(.secondary)
       }
@@ -133,7 +135,9 @@ struct SettingsView: View {
     }
     Section {
       Picker("Background", selection: $deck.prefs.backdrop) {
-        ForEach(Backdrop.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+        ForEach(Backdrop.allCases, id: \.self) {
+          Text($0 == .desktop ? "Live blur" : $0.rawValue).tag($0)
+        }
       }
       LabeledContent("Dim background") {
         Slider(value: $deck.prefs.dim, in: 0...0.75, step: 0.01).frame(width: 180)
@@ -142,9 +146,11 @@ struct SettingsView: View {
       }
       Toggle("Keep the Dock visible", isOn: $deck.prefs.dock)
       Toggle("Animate transitions", isOn: $deck.prefs.motion)
+      Toggle("Fly-in animation", isOn: $deck.prefs.flyIn).disabled(!deck.motion)
+      Toggle("Haptic feedback", isOn: $deck.prefs.haptics)
     } footer: {
       Text(
-        "Aurora replaces unavailable desktop images. Reduce Motion in macOS overrides animation settings."
+        "Live blur follows the windows and desktop behind Nivo. Reduce Motion and Reduce Transparency in macOS take priority."
       )
     }
   }
@@ -152,18 +158,40 @@ struct SettingsView: View {
     Section {
       LabeledContent("Installed apps", value: String(deck.catalog.count))
       LabeledContent("Folders", value: String(deck.layout.folders.count))
+      LabeledContent("Search only", value: String(deck.layout.searchOnly.count))
       HStack {
         Button("Refresh Apps") { deck.rescan() }
         Spacer()
         Button("Undo") { deck.undo() }.disabled(!deck.history.canUndo)
         Button("Redo") { deck.undo(true) }.disabled(!deck.history.canRedo)
         Button("Reset Layout…") { confirmed = true }
-          .confirmationDialog("Reset pages and remove folders?", isPresented: $confirmed) {
+          .confirmationDialog("Restore the original app groups?", isPresented: $confirmed) {
             Button("Reset Layout") { deck.reset() }
             Button("Cancel", role: .cancel) {}
           } message: {
-            Text("Hidden apps stay hidden. You can undo this change.")
+            Text(
+              "This replaces custom folders with Other and Games. Hidden apps stay hidden. You can undo the change."
+            )
           }
+      }
+    }
+    if !deck.layout.searchOnly.isEmpty {
+      Section {
+        DisclosureGroup("Apps available through search") {
+          ForEach(deck.catalog.filter { deck.layout.searchOnly.contains($0.id) }, id: \.id) {
+            item in
+            HStack {
+              Image(nsImage: deck.icon(item.id)).resizable().frame(width: 24, height: 24)
+              Text(item.name)
+              Spacer()
+              Button("Add to Grid") {
+                deck.edit({ $0.move(item.id, to: deck.page) }, follow: item.id)
+              }
+            }
+          }
+        }
+      } footer: {
+        Text("Type the name of a helper to open it, or add it to the grid here.")
       }
     }
     Section {

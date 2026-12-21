@@ -20,7 +20,7 @@ public struct InstalledApp: Sendable, Equatable {
   public static func discover() -> [InstalledApp] {
     let manager = FileManager.default
     let ownID = Bundle.main.bundleIdentifier ?? "app.nivo.launcher"
-    var result = [String: InstalledApp]()
+    var result: [InstalledApp] = []
     let keys: Set<URLResourceKey> = [
       .isDirectoryKey, .isPackageKey, .isSymbolicLinkKey, .localizedNameKey,
     ]
@@ -29,16 +29,17 @@ public struct InstalledApp: Sendable, Equatable {
       if url.pathExtension.lowercased() == "app" {
         guard let bundle = Bundle(url: url), bundle.executableURL != nil,
           bundle.bundleIdentifier != ownID, bundle.bundleIdentifier != "app.nivo.launcher",
+          bundle.object(forInfoDictionaryKey: "NivoLauncher") as? Bool != true,
           bundle.object(forInfoDictionaryKey: "LSBackgroundOnly") as? Bool != true
         else { return }
         let bid = bundle.bundleIdentifier ?? ""
-        let id = bid.isEmpty ? url.path : bid
-        guard result[id] == nil else { return }
+        let id = bid.isEmpty ? url.resolvingSymlinksInPath().path : bid
         var name = info.localizedName ?? url.lastPathComponent
         if name.lowercased().hasSuffix(".app") { name.removeLast(4) }
-        result[id] = InstalledApp(
-          id: id, url: url, name: name, bundleID: bid,
-          category: bundle.object(forInfoDictionaryKey: "LSApplicationCategoryType") as? String)
+        result.append(
+          InstalledApp(
+            id: id, url: url, name: name, bundleID: bid,
+            category: bundle.object(forInfoDictionaryKey: "LSApplicationCategoryType") as? String))
       } else if depth > 0, info.isSymbolicLink != true, info.isDirectory == true,
         info.isPackage != true
       {
@@ -52,22 +53,35 @@ public struct InstalledApp: Sendable, Equatable {
     // macOS can hide the Safari symlink in the Applications directory.
     visit(URL(fileURLWithPath: "/Applications/Safari.app"), depth: 0)
     visit(URL(fileURLWithPath: "/System/Library/CoreServices/Finder.app"), depth: 0)
-    let order = [
-      "com.apple.AppStore", "com.apple.Safari", "com.apple.mail", "com.apple.AddressBook",
-      "com.apple.iCal", "com.apple.reminders", "com.apple.Notes", "com.apple.FaceTime",
-      "com.apple.MobileSMS", "com.apple.Maps", "com.apple.findmy", "com.apple.PhotoBooth",
-      "com.apple.Photos", "com.apple.Preview", "com.apple.weather", "com.apple.stocks",
-      "com.apple.Music", "com.apple.podcasts", "com.apple.TV", "com.apple.clock",
-      "com.apple.calculator", "com.apple.freeform", "com.apple.Home", "com.apple.Passwords",
-      "com.apple.news", "com.apple.journal", "com.apple.systempreferences", "com.apple.shortcuts",
-      "com.apple.tips", "com.apple.games", "com.apple.mobilephone", "com.apple.ScreenContinuity",
-      "com.apple.finder", "com.apple.TextEdit", "com.apple.Terminal",
-    ]
-    let rank = Dictionary(uniqueKeysWithValues: order.enumerated().map { ($1.lowercased(), $0) })
-    return result.values.sorted {
-      let lhs = rank[$0.id.lowercased()] ?? 1000
-      let rhs = rank[$1.id.lowercased()] ?? 1000
-      return lhs == rhs ? $0.name.localizedStandardCompare($1.name) == .orderedAscending : lhs < rhs
+    return organizedCatalog(result)
+  }
+
+  // Match copies by bundle identity. A display name alone cannot identify an app.
+  // The system installs a Siri entry point and a separate service under the same label.
+  package static func identity(_ id: String) -> String {
+    if id.hasPrefix("/") { return id }
+    let key = id.lowercased()
+    return key == "com.apple.campo" ? "com.apple.siri.launcher" : key
+  }
+
+  package static func organizedCatalog(_ entries: [InstalledApp]) -> [InstalledApp] {
+    var unique: [String: InstalledApp] = [:]
+    for app in entries {
+      let key = identity(app.id)
+      if let old = unique[key] {
+        // Discovery traverses system, shared and user roots in that order.
+        guard old.id.lowercased() == "com.apple.campo",
+          app.id.lowercased() == "com.apple.siri.launcher"
+        else { continue }
+      }
+      unique[key] = app
+    }
+    return unique.values.sorted { a, b in
+      let left = DefaultPlacement.rank(a)
+      let right = DefaultPlacement.rank(b)
+      if left != right { return left < right }
+      let order = a.name.localizedStandardCompare(b.name)
+      return order == .orderedSame ? a.id < b.id : order == .orderedAscending
     }
   }
 }

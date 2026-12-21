@@ -15,6 +15,7 @@ package final class PinchRecovery {
   private let reportError: (Bool) -> Void
   private let pause: @MainActor (Duration) async throws -> Void
   private(set) var recovery: Task<Void, Never>?
+  private var enabled = false
 
   package init(
     device: any PinchDevice,
@@ -27,16 +28,27 @@ package final class PinchRecovery {
   }
 
   package func stop() {
+    enabled = false
     recovery?.cancel()
     recovery = nil
     device.disable()
     reportError(false)
   }
 
+  /// Catch a disconnect that happens after the initial post-wake checks.
+  /// Health checks cannot revive a stream that was explicitly stopped.
+  @discardableResult
+  package func recoverIfDisconnected() -> Bool {
+    guard enabled, recovery == nil, !device.active else { return false }
+    start()
+    return true
+  }
+
   package func start(afterWake: Bool = false) {
     // Even a device reporting "running" can be the old, silent handle.
     stop()
-    recovery = Task { [device, pause, reportError] in
+    enabled = true
+    recovery = Task { [weak self, device, pause, reportError] in
       var delay: Duration = afterWake ? .milliseconds(120) : .zero
       var retry: Duration = .milliseconds(250)
       var checks = 0
@@ -48,7 +60,10 @@ package final class PinchRecovery {
         }
         if device.active {
           checks += 1
-          if checks == 2 { return }
+          if checks == 2 {
+            self?.recovery = nil
+            return
+          }
           delay = .seconds(3)
           continue
         }

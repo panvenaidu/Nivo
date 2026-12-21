@@ -1,7 +1,6 @@
 import AppKit
 import ApplicationServices
 import Carbon.HIToolbox
-import CoreImage
 import NivoKit
 import SwiftUI
 
@@ -54,26 +53,6 @@ final class ShortcutController {
     if let handler { RemoveEventHandler(handler) }
   }
 }
-enum Wallpaper {
-  nonisolated static func blur(_ url: URL) -> CGImage? {
-    guard let src = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
-    let options: [CFString: Any] = [
-      kCGImageSourceThumbnailMaxPixelSize: 720,
-      kCGImageSourceCreateThumbnailFromImageAlways: true,
-      kCGImageSourceCreateThumbnailWithTransform: true,
-    ]
-    guard let image = CGImageSourceCreateThumbnailAtIndex(src, 0, options as CFDictionary) else {
-      return nil
-    }
-    let input = CIImage(cgImage: image)
-    let output = input.clampedToExtent().applyingFilter(
-      "CIGaussianBlur", parameters: [kCIInputRadiusKey: 23.0]
-    )
-    .cropped(to: input.extent)
-    return CIContext(options: [.cacheIntermediates: false]).createCGImage(
-      output, from: input.extent)
-  }
-}
 /// Opt-in only. Read the Dock's visible status text; never inspect app windows,
 /// request accessibility on startup or store badge contents on disk.
 enum DockLabels {
@@ -104,8 +83,9 @@ enum DockLabels {
 }
 final class LauncherWindow: NSWindow {
   weak var deck: Deck?
-  override var canBecomeKey: Bool { true }
-  override var canBecomeMain: Bool { true }
+  var trackingPinch = false
+  override var canBecomeKey: Bool { deck?.shown == true }
+  override var canBecomeMain: Bool { deck?.shown == true }
   private var swipe: PageSwipe?
   private var swipePage = 0
   private var swipeTimeout: Timer?
@@ -116,6 +96,15 @@ final class LauncherWindow: NSWindow {
       super.sendEvent(event)
       return
     }
+    // A global four-contact preview and AppKit magnification can describe
+    // the same movement. Only the global recognizer owns that sequence.
+    switch event.type {
+    case .leftMouseDown, .leftMouseUp, .leftMouseDragged, .rightMouseDown, .rightMouseUp,
+      .keyDown, .magnify, .scrollWheel:
+      guard deck.shown, (contentView as? LauncherSurface)?.closingFolder != true else { return }
+    default: break
+    }
+    if trackingPinch && (event.type == .magnify || event.type == .scrollWheel) { return }
     switch event.type {
     case .keyDown:
       if swipe != nil { cancelSwipe() }
@@ -189,7 +178,8 @@ final class LauncherWindow: NSWindow {
     if let swipeTimeout {
       swipeTimeout.fireDate = Date(timeIntervalSinceNow: 0.28)
     } else {
-      let timer = Timer(timeInterval: 0.28, target: self, selector: #selector(expireSwipe),
+      let timer = Timer(
+        timeInterval: 0.28, target: self, selector: #selector(expireSwipe),
         userInfo: nil, repeats: false)
       swipeTimeout = timer
       RunLoop.main.add(timer, forMode: .common)
@@ -209,7 +199,8 @@ final class LauncherWindow: NSWindow {
       deck.swipe = 0
       return
     }
-    let destination = swipe.destination(page: deck.current, count: deck.count,
+    let destination = swipe.destination(
+      page: deck.current, count: deck.count,
       width: pageWidth, at: time, cancelled: cancelled)
     deck.changePage(destination)
   }

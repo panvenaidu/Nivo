@@ -6,7 +6,7 @@
 <p align="center">
   <a href="https://github.com/panvenaidu/Nivo/releases/latest/download/Nivo.dmg"><img src="docs/download.svg" width="240" height="52" alt="Download Nivo for Mac (.dmg)"></a>
 </p>
-<p align="center">Nivo 1.1.3 · macOS 26 or later · Apple silicon and Intel · <a href="https://github.com/panvenaidu/Nivo/releases/latest">Release notes</a></p>
+<p align="center">macOS 26 or later · Apple silicon and Intel · <a href="https://github.com/panvenaidu/Nivo/releases/latest">Release notes</a></p>
 <p align="center"><a href="#install">Install</a> · <a href="#controls">Controls</a> · <a href="#four-finger-pinch">Four-finger pinch</a> · <a href="#development">Development</a></p>
 
 ## Why I built Nivo
@@ -19,11 +19,14 @@ I know I wasn’t the only one who loved Launchpad. If you miss it too, I hope N
 
 ![Nivo showing the app grid with search and page controls](docs/preview.png)
 
-## What’s new in 1.1.3
+## What’s new in 1.3.0
 
-- **Quicker pinches.** Pinch to open, spread to close, then pinch again without lifting your fingers or waiting for the animation to finish.
-- **Smoother swipes.** Pages follow your fingers until you lift. Swipe back toward where you started to cancel a page change.
-- **Automatic folder names.** Drag one app onto another and Nivo suggests a name such as **Games** or **Productivity**. Press Return to keep it or type your own. Existing folder names stay intact.
+- **Organized from the start.** The standard grid has seven columns and five rows. **Other** holds built-in utilities, and **Games** collects game apps. The first upgrade keeps your folders together and leaves hidden apps hidden.
+- **Fewer distractions.** A centered search field and a settings gear leave room for your apps. Siri appears once. Find helpers such as About This Mac and iOS App Installer by typing their names. Right-click a result to add it to the grid.
+- **Sharper app icons.** Nivo requests full-size artwork for your grid, search results and open folders. It keeps smaller folder previews separate.
+- **Live blur** follows the windows and desktop behind Nivo. Changes to your wallpaper appear automatically wherever the desktop is visible.
+- **Interactive motion** lets you pinch slowly, hold, reverse or flick. Folders expand from their tiles and return to the same spot. Click a dot to jump directly to a page or swipe to follow your fingers.
+- **More reliable opening** restores the launcher if the window disappears after sleep or a change of Space. A completed pinch also works if Settings was left open.
 
 ## Install
 
@@ -39,7 +42,7 @@ Press **Option–Space** to try it, or [turn on the four-finger pinch](#four-fin
 
 ## Controls
 
-Press **Option–Space** or click the menu bar grid to show or hide Nivo. To use the trackpad gesture, [enable four-finger pinch](#four-finger-pinch) in Settings.
+Press **Option–Space** or click the menu bar grid to show or hide Nivo. The gear at the top right opens Settings. Right-click the gear for Organize Pages and Close. To use the trackpad gesture, [enable four-finger pinch](#four-finger-pinch) in Settings.
 
 Right-click the menu bar grid for Settings, About or Quit. To start automatically, turn on **Settings → General → Open at login**. Leave the app in a stable location before enabling this option.
 
@@ -54,21 +57,21 @@ Right-click the menu bar grid for Settings, About or Quit. To start automaticall
 | Arrange pages | Press Command–P and drag a preview, or use the small arrows underneath. |
 | Undo / redo | Command–Z / Shift–Command–Z, up to 50 layout edits per run. Clear the search first. |
 | Reveal or hide | Right-click an app. Bring hidden apps back from Settings → Library. Hiding never uninstalls anything. |
-| Change the look | Press Command–comma. Appearance offers three grid sizes, icon treatments, backgrounds, dimming and Dock visibility. Changing the grid size repacks pages in order. |
+| Change the look | Press Command–comma. Appearance offers grid sizes, icon treatments, live blur, dimming, Dock visibility, fly-in animation and haptic feedback. Changing the grid size repacks pages in order. |
 | Refresh | Command–R. Nivo also checks at open and watches the two Applications directories for changes. |
 | Return to desktop | Escape steps back, then closes. Click empty space or press Command–W to dismiss. Command–Q quits. |
 
-The blue dot marks a newly discovered app. A white dot marks a running app. Search accepts initials, character sequences, and small typos. Successful launches from Nivo help rank results.
+The blue dot marks a newly discovered app. Turn on **Mark running apps** to show a white dot under each running app. Search accepts initials, character sequences, and small typos. Successful launches from Nivo help rank results.
 
 Nivo suggests names on your Mac using app categories and identifiers. Grouping Chess and Games suggests **Games**. Video, news and photography apps together suggest **Media**. If only one of two apps has a known category, Nivo suggests that category. Groups with no clear match start as **Folder**. Suggestions can update as you add or remove apps. Nivo keeps custom names and leaves folders from versions before 1.1.3 alone.
 
 ## Four-finger pinch
 
-Enable **Settings → General → Four-finger pinch**. Pinch your thumb and three fingers together to open Nivo, then spread them to close it. You can reverse direction without lifting your fingers. If macOS also responds, turn off the competing Apps gesture under **System Settings → Trackpad**.
+Enable **Settings → General → Four-finger pinch**. Pinch your thumb and three fingers together to open Nivo, then spread them to close it. A slow gesture moves the grid with your fingers. Reverse before lifting to back out. A short movement returns to the starting position, while a firm pinch or quick flick finishes the transition. Haptics signal a completed pinch on supported trackpads. Turn off **Fly-in animation** to keep just the fade, or **Animate transitions** to skip motion. macOS Reduce Motion takes priority. If macOS also responds, turn off the competing Apps gesture under **System Settings → Trackpad**.
 
 This experimental option is off by default. It uses the private MultitouchSupport interface, which may change with a macOS update. Gesture recognition runs locally and discards the touch frames. The keyboard shortcut and hot corners work independently.
 
-Nivo releases the trackpad at sleep and reconnects after wake. It retries if the trackpad takes longer to become available. Turning pinch off cancels any retries.
+Nivo releases the trackpad at sleep and reconnects after wake. It retries if the trackpad takes longer to become available and checks for later disconnections. Turning pinch off cancels retries and releases the device.
 
 ## Local data and options
 
@@ -76,7 +79,9 @@ The app writes its layout, hidden list, settings, new-app markers and launch cou
 
 Nivo restricts the library folder and file to your macOS account. It also applies these permissions when you upgrade. If Nivo can't read the library safely, it leaves the original file alone. If the JSON can't be decoded, Nivo saves a private recovery copy before starting a fresh layout.
 
-- Clock and Calendar have live artwork. Other icons come from macOS. Glass and Tinted are Nivo treatments. An unavailable or dynamic wallpaper falls back to Aurora. The Dock follows the Mac's auto-hide preference.
+- Clock and Calendar have live artwork. Other icons come from macOS. Glass and Tinted are Nivo treatments. The Dock follows the Mac's auto-hide preference.
+- **Live blur** uses a macOS visual effect behind a transparent window. Nivo never reads, copies or saves your wallpaper and needs no screen recording access. Reduce Transparency gives the launcher an opaque background. Aurora, Dusk and Graphite remain available in Appearance.
+- Settings → Library shows apps available only through search. **Reset Layout** rebuilds the default folders, removes custom arrangements and keeps hidden apps hidden. You can undo the reset during the same session.
 - Dock badges are off by default. They use Accessibility to read status labels that Dock items expose. They can miss apps that supply their own artwork instead of a status label. Only enable them if you want to grant that access.
 - If another program uses Option–Space, right-click the grid in the menu bar and change the shortcut. Open at login is optional. Nivo makes no changes to your system shortcuts or Dock preferences.
 
@@ -106,7 +111,7 @@ tools/verify.sh              # check the production build and run isolated UI te
 
 The UI checks need an unlocked Mac desktop. Only the verification build contains the UI test harness. It uses an isolated layout, a separate bundle identifier to protect the login item, and a temporary launch target. The verification script saves window snapshots in `shots/`. These may contain names of installed apps and are excluded from Git.
 
-Run `NIVO_TEST_REOPEN=1 tools/selftest.sh` to exercise quick open and close sequences. Run `NIVO_SWIPE_BENCHMARK=1 tools/selftest.sh` to time 16 scripted swipes on a Mac with at least three compact pages and Reduce Motion off. The benchmark reports display callback intervals and main thread work. Use the Animation Hitches instrument to check rendered motion separately.
+Run `NIVO_TEST_REOPEN=1 tools/selftest.sh` to exercise partial gestures, reversals, interrupted folders, stale windows, Settings, simulated sleep and Reduce Motion. Use `NIVO_MOTION_PREVIEW=blur tools/selftest.sh` to see the live effect over a generated color change. Set the same variable to `fixedpinch` or `fixed` to preview synthetic gestures or folder transitions on a built-in background. These tests do not exercise physical trackpad sensitivity. Run `NIVO_SWIPE_BENCHMARK=1 tools/selftest.sh` to time 16 scripted swipes on a Mac with at least three standard pages and Reduce Motion off. The benchmark reports display callback intervals and main thread work. Use the Animation Hitches instrument to check rendered motion separately.
 
 ### Package a universal DMG
 

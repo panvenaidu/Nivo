@@ -23,20 +23,23 @@ struct Sky: View {
   var body: some View {
     GeometryReader { geo in
       ZStack {
-        MeshGradient(
-          width: 3, height: 3,  // grid: ok control point count
-          points: [
-            [0, 0], [0.38, 0], [1, 0], [0, 0.46], [0.32, 0.33], [1, 0.78], [0, 1], [0.60, 1],
-            [1, 1],
-          ], colors: palette)
-        if deck.prefs.backdrop == .desktop, let image = deck.wallpaper {
-          Image(nsImage: image).resizable().scaledToFill()
-            .frame(width: geo.size.width, height: geo.size.height)
-            .clipped()
+        if deck.prefs.backdrop == .desktop {
+          if reduce {
+            Color(rgb: 0x24252a)
+          } else {
+            Color.black.opacity(0.16)
+          }
+        } else {
+          MeshGradient(
+            width: 3, height: 3,  // grid: ok control point count
+            points: [
+              [0, 0], [0.38, 0], [1, 0], [0, 0.46], [0.32, 0.33], [1, 0.78], [0, 1], [0.60, 1],
+              [1, 1],
+            ], colors: palette)
+          LinearGradient(
+            colors: [.black.opacity(0.10), .clear, .black.opacity(0.16)], startPoint: .top,
+            endPoint: .bottom)
         }
-        LinearGradient(
-          colors: [.black.opacity(0.10), .clear, .black.opacity(0.16)], startPoint: .top,
-          endPoint: .bottom)
         Color.black.opacity(deck.prefs.dim)
       }.frame(width: geo.size.width, height: geo.size.height).clipped()
     }.ignoresSafeArea()
@@ -51,38 +54,50 @@ extension Color {
 }
 struct LiveClock: View {
   var body: some View {
-    TimelineView(.periodic(from: .now, by: 1)) { context in
+    TimelineView(.everyMinute) { context in
       Canvas { g, size in
         let r = size.width / 2
         g.translateBy(x: r, y: r)
         g.fill(
           Path(
-            roundedRect: CGRect(x: -r, y: -r, width: r * 2, height: r * 2), cornerRadius: r * 0.46,
-            style: .continuous), with: .color(.white))
-        for i in 1...12 {
-          let angle = Double(i) * Double.pi / 6
-          let text = Text(String(i)).font(.system(size: r * 0.34, weight: .medium)).foregroundColor(
-            .black)
-          g.draw(text, at: CGPoint(x: sin(angle) * r * 0.76, y: -cos(angle) * r * 0.76))
-        }
-        let t = Calendar.current.dateComponents([.hour, .minute, .second], from: context.date)
-        let seconds = Double(t.second ?? 0)
-        let minutes = Double(t.minute ?? 0) + seconds / 60
-        func hand(_ units: Double, _ length: CGFloat, _ width: CGFloat, _ color: Color) {
-          let a = units * 2 * .pi
+            roundedRect: CGRect(x: -r, y: -r, width: r * 2, height: r * 2),
+            cornerRadius: r * 0.46, style: .continuous), with: .color(.white))
+        func line(_ angle: Double, _ from: Double, _ to: Double, _ width: Double, _ color: Color) {
           var path = Path()
-          path.move(to: CGPoint(x: -sin(a) * r * 0.12, y: cos(a) * r * 0.12))
-          path.addLine(to: CGPoint(x: sin(a) * r * length, y: -cos(a) * r * length))
+          path.move(to: CGPoint(x: sin(angle) * r * from, y: -cos(angle) * r * from))
+          path.addLine(to: CGPoint(x: sin(angle) * r * to, y: -cos(angle) * r * to))
           g.stroke(
             path, with: .color(color), style: StrokeStyle(lineWidth: r * width, lineCap: .round))
         }
-        hand((Double(t.hour ?? 0) + minutes / 60) / 12, 0.46, 0.086, .black)
-        hand(minutes / 60, 0.71, 0.056, .black)
-        hand(seconds / 60, 0.91, 0.031, .orange)
-        g.fill(
-          Path(
-            ellipseIn: CGRect(x: -r * 0.067, y: -r * 0.067, width: r * 0.134, height: r * 0.134)),
-          with: .color(.orange))
+        for i in 0..<60 {
+          let angle = Double(i) * Double.pi / 30
+          let end = 0.88 / pow(pow(abs(sin(angle)), 8) + pow(abs(cos(angle)), 8), 0.125)
+          let hour = i.isMultiple(of: 5)
+          line(
+            angle, hour ? 0.71 : end - 0.11, end, hour ? 0.030 : 0.021,
+            .black.opacity(hour ? 0.68 : 0.22))
+          if i.isMultiple(of: 15) {
+            let text = Text(String(i == 0 ? 12 : i / 5))
+              .font(.system(size: r * 0.27, weight: .semibold))
+              .foregroundColor(.black.opacity(0.70))
+            g.draw(text, at: CGPoint(x: sin(angle) * r * 0.56, y: -cos(angle) * r * 0.55))
+          }
+        }
+        let t = Calendar.current.dateComponents([.hour, .minute], from: context.date)
+        let minutes = Double(t.minute ?? 0)
+        for (position, length) in [
+          ((Double(t.hour ?? 0) + minutes / 60) / 12, 0.47),
+          (minutes / 60, 0.74),
+        ] {
+          let angle = position * 2 * Double.pi
+          line(angle, 0, length, 0.035, .black)
+          line(angle, 0.16, length, 0.084, .black)
+        }
+        for (radius, color) in [(0.067, Color.black), (0.022, Color.white)] {
+          let d = r * radius
+          g.fill(
+            Path(ellipseIn: CGRect(x: -d, y: -d, width: 2 * d, height: 2 * d)), with: .color(color))
+        }
       }
     }
   }
@@ -91,15 +106,20 @@ struct LiveDate: View {
   var edge: CGFloat
   var body: some View {
     TimelineView(.everyMinute) { c in
-      VStack(spacing: 0) {
-        Text(c.date.formatted(.dateTime.weekday(.abbreviated))).font(
-          .system(size: edge * 0.20, weight: .semibold)
-        )
-        .foregroundStyle(Color(rgb: 0xe7343d))
-        Text(c.date.formatted(.dateTime.day())).font(.system(size: edge * 0.57, weight: .light))
-          .foregroundStyle(.black).frame(height: edge * 0.57)
+      ZStack {
+        RoundedRectangle(cornerRadius: edge * 0.23, style: .continuous)
+          .fill(
+            LinearGradient(
+              colors: [.white, Color(rgb: 0xf6f6f6)], startPoint: .top, endPoint: .bottom))
+        Text(c.date.formatted(.dateTime.weekday(.abbreviated)))
+          .font(.system(size: edge * 0.20, weight: .semibold))
+          .foregroundStyle(Color(rgb: 0xff393f))
+          .offset(y: -edge * 0.28)  // grid: ok calendar header
+        Text(c.date.formatted(.dateTime.day())).font(.system(size: edge * 0.60, weight: .regular))
+          .foregroundStyle(.black)
+          .shadow(color: .black.opacity(0.14), radius: edge * 0.025, y: edge * 0.036)
+          .offset(y: edge * 0.098)  // grid: ok calendar numeral
       }.frame(width: edge, height: edge)
-        .background(.white, in: RoundedRectangle(cornerRadius: edge * 0.23, style: .continuous))
     }
   }
 }
@@ -108,6 +128,7 @@ struct Artwork: View {
   let id: String
   let edge: CGFloat
   var miniature = false
+  @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
   @ViewBuilder var source: some View {
     let bundle = id.lowercased()
     if deck.prefs.live && !miniature && bundle == "com.apple.ical" {
@@ -117,21 +138,31 @@ struct Artwork: View {
     {
       LiveClock()
     } else {
-      Image(nsImage: deck.icon(id)).resizable().interpolation(.high)
-        .frame(width: edge * 1.235, height: edge * 1.235)
+      let side = (edge * 1.225).rounded()
+      Image(nsImage: deck.icon(id, points: side)).resizable().interpolation(.high)
+        .frame(width: side, height: side)
     }
   }
   var body: some View {
     ZStack {
       if let folder = deck.layout.folders[id] {
-        let side = edge * 0.224
-        let tile = RoundedRectangle(cornerRadius: edge * 0.245, style: .continuous)
-        tile.fill(.white.opacity(0.22))
-        tile.strokeBorder(.white.opacity(0.32), lineWidth: 1)
+        let side = edge * 0.25
+        let tile = RoundedRectangle(cornerRadius: edge * 0.26, style: .continuous)
+        if reduceTransparency {
+          tile.fill(Color(rgb: 0x444447))
+        } else {
+          tile.fill(.white.opacity(0.135))
+          tile.strokeBorder(
+            LinearGradient(
+              colors: [
+                .white.opacity(0.32), .white.opacity(0.05),
+                .white.opacity(0.23),
+              ], startPoint: .top, endPoint: .bottom), lineWidth: 1)
+        }
         ForEach(Array(folder.apps.prefix(9).enumerated()), id: \.element) { i, app in
-          Image(nsImage: deck.icon(app)).resizable().interpolation(.high)
-            .frame(width: side * 1.24, height: side * 1.24)
-            .offset(x: CGFloat(i % 3 - 1) * edge * 0.276, y: CGFloat(i / 3 - 1) * edge * 0.276)  // grid: ok nine-icon preview
+          Image(nsImage: deck.icon(app, points: side)).resizable().interpolation(.high)
+            .frame(width: side, height: side)
+            .offset(x: CGFloat(i % 3 - 1) * side, y: CGFloat(i / 3 - 1) * side)  // grid: ok nine-icon preview
         }
       } else if deck.prefs.style == .normal {
         source
@@ -161,13 +192,11 @@ struct HomeTile: View {
   let width: CGFloat
   let selected: Bool
   var highlighted: Bool = false
-  var lifted: Bool = false
   var backgroundOnly: Bool = false
-  @State private var hovering = false
   var body: some View {
     let fresh = deck.fresh.contains(id)
     let running = deck.prefs.running && deck.running.contains(id)
-    VStack(spacing: max(6, edge * 0.104)) {
+    VStack(spacing: min(12.5, max(4, (edge - 30) * 0.19))) {
       Artwork(deck: deck, id: id, edge: edge)
         .overlay(alignment: .topTrailing) {
           if let badge = deck.badges[id], deck.prefs.badges {
@@ -178,22 +207,28 @@ struct HomeTile: View {
         }
         .background {
           if selected || highlighted {
-            RoundedRectangle(cornerRadius: edge * 0.29, style: .continuous)
-              .fill(.white.opacity(highlighted ? 0.34 : 0.20))
-              .stroke(.white.opacity(0.74), lineWidth: 1.5).padding(-6)  // grid: ok selection halo
+            RoundedRectangle(cornerRadius: edge * 0.21, style: .continuous)
+              .fill(highlighted ? .white.opacity(0.40) : LauncherStyle.highlight)
+              .padding(-edge * 0.106)
           }
         }
-        .scaleEffect(highlighted ? 1.09 : hovering && !lifted ? 1.055 : 1)
-        .animation(deck.motion ? .easeOut(duration: 0.12) : nil, value: hovering)
+        .scaleEffect(highlighted ? 1.07 : 1)
         .animation(deck.spring, value: highlighted)
-      if !backgroundOnly && (deck.prefs.labels || deck.searching || deck.layout.folders[id] != nil) {
+      if deck.prefs.labels || deck.searching || deck.layout.folders[id] != nil {
         HStack(spacing: 4) {
           if fresh || running {
             Circle().fill(fresh ? Color.cyan : .white.opacity(0.94)).frame(
               width: fresh ? 7 : 4, height: fresh ? 7 : 4)
           }
-          Text(deck.title(id)).font(.system(size: min(14, max(11, edge * 0.167)), weight: .medium))
+          Text(deck.title(id)).font(LauncherStyle.labelFont(edge))
             .lineLimit(1).truncationMode(.middle)
+            .shadow(color: .black.opacity(0.40), radius: 1.5, y: 1)
+            .padding(.horizontal, 4)
+            .background {
+              if selected {
+                RoundedRectangle(cornerRadius: 4, style: .continuous).fill(Color.accentColor)
+              }
+            }
         }
         .foregroundStyle(.white)
         .frame(maxWidth: width - 8)
@@ -201,10 +236,8 @@ struct HomeTile: View {
         Circle().fill(fresh ? Color.cyan : .white).frame(width: 8, height: 8)
       }
     }
-    .frame(width: width, height: edge + 28, alignment: .top)
+    .frame(width: min(width, edge + 36), height: edge + 28, alignment: .top)
     .contentShape(Rectangle())
-    .onHover { hovering = $0 }
-    .help(deck.title(id))
     .accessibilityElement(children: .ignore).accessibilityLabel(deck.title(id))
     .accessibilityAddTraits(.isButton).accessibilityAction { deck.activate(id) }
   }
@@ -214,7 +247,8 @@ struct HomeTile: View {
 /// without changing the system appearance or replacing any app's artwork.
 enum Frost {
   static func make(_ source: NSImage, style: Style) -> NSImage {
-    let side = 224
+    // Preserve two pixels per point when applying the alternate icon styles.
+    let side = Int(source.size.width.rounded(.up)) * 2
     guard
       let ctx = CGContext(
         data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: side * 4,
@@ -222,7 +256,7 @@ enum Frost {
         bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
       let data = ctx.data?.assumingMemoryBound(to: UInt8.self)
     else { return source }
-    var rect = CGRect(x: 0, y: 0, width: side, height: side)
+    var rect = CGRect(origin: .zero, size: source.size)
     guard let raw = source.cgImage(forProposedRect: &rect, context: nil, hints: nil) else {
       return source
     }
@@ -245,6 +279,6 @@ enum Frost {
       data[p + 3] = UInt8(clamping: Int(alpha))
     }
     guard let cg = ctx.makeImage() else { return source }
-    return NSImage(cgImage: cg, size: NSSize(width: side, height: side))
+    return NSImage(cgImage: cg, size: source.size)
   }
 }

@@ -15,17 +15,65 @@ private typealias IsActive = @convention(c) (Device) -> Bool
 private typealias Create = @convention(c) () -> Device?
 private typealias Release = @convention(c) (Device) -> Void
 
-// A queued gesture belongs only to the connection that recognized it.
-private nonisolated let pinchState = Mutex<(pinch: Pinch, session: UUID?)>((Pinch(), nil))
+// Move only aggregate gesture updates to the main actor. If the display is
+// busy, replace a pending position. Never discard a reversal or a lift.
+private nonisolated struct ConnectionState: Sendable {
+  var pinch = Pinch()
+  var session: UUID?
+  var fourContacts = false
+  var pending: [Pinch.Event] = []
+}
+private nonisolated let pinchState = Mutex(ConnectionState())
+
+private nonisolated func updatePinch(
+  _ session: UUID, ended: Bool = false, with next: (inout Pinch) -> Pinch.Event?
+) {
+  let wake = pinchState.withLock { state in
+    guard state.session == session else { return false }
+    if ended {
+      guard state.fourContacts else { return false }
+      state.fourContacts = false
+    } else if !state.fourContacts {
+      state.fourContacts = true
+      // Stage an invisible first page while establishing the hand pose.
+      DispatchQueue.main.async {
+        guard pinchState.withLock({ $0.session == session && $0.fourContacts }),
+          let owner = NSApp.delegate as? Runner, owner.trackpad.active
+        else { return }
+        owner.prepareGestureSurface()
+      }
+    }
+    guard let event = next(&state.pinch) else { return false }
+    if case .change(let direction, _) = event, case .change(direction, _) = state.pending.last {
+      state.pending[state.pending.endIndex - 1] = event
+      return false
+    }
+    state.pending.append(event)
+    return state.pending.count == 1
+  }
+  guard wake else { return }
+  DispatchQueue.main.async {
+    let batch: [Pinch.Event] = pinchState.withLock { state in
+      guard state.session == session else { return [] }
+      defer { state.pending.removeAll(keepingCapacity: true) }
+      return state.pending
+    }
+    guard !batch.isEmpty, let owner = NSApp.delegate as? Runner, owner.trackpad.active else {
+      return
+    }
+    for event in batch { owner.handleGesture(event) }
+  }
+}
+
 private nonisolated func receiveFrame(
   _ device: Device?, _ bytes: UnsafeRawPointer?, _ count: Int32, _ time: Double, _ frame: Int32
 ) {
+  guard let session = pinchState.withLock({ $0.session }) else { return }
   guard count == 4, let bytes, time.isFinite else {
     // Lifting just the thumb ends a four-contact gesture too.
-    pinchState.withLock { $0.pinch.clear() }
+    updatePinch(session, ended: true) { $0.end() }
     return
   }
-  guard let session = pinchState.withLock({ $0.session }) else { return }
   var total = SIMD2<Double>.zero
   var sumSquares = 0.0
   for i in 0..<4 {
@@ -37,7 +85,7 @@ private nonisolated func receiveFrame(
     guard abs(stamp - time) < 1, phase == 3 || phase == 4,
       (-0.05...1.05).contains(x), (-0.05...1.05).contains(y)
     else {
-      if phase > 4 { pinchState.withLock { $0.pinch.clear() } }
+      if phase > 4 { updatePinch(session, ended: true) { $0.end() } }
       return
     }
     let p = SIMD2<Double>(x, y * 0.68)
@@ -46,17 +94,7 @@ private nonisolated func receiveFrame(
   }
   let center = total / 4
   let spread = max(0, sumSquares / 4 - (center * center).sum()).squareRoot()
-  let result = pinchState.withLock { state -> Pinch.Result? in
-    guard state.session == session else { return nil }
-    return state.pinch.feed(center: center, radius: spread, at: time)
-  }
-  guard let result else { return }
-  DispatchQueue.main.async {
-    guard pinchState.withLock({ $0.session == session }),
-      let owner = NSApp.delegate as? Runner, owner.trackpad.active
-    else { return }
-    owner.handlePinch(result)
-  }
+  updatePinch(session) { $0.update(center: center, radius: spread, at: time) }
 }
 final class Trackpad: PinchDevice {
   private var connection: (running: () -> Bool, close: () -> Void)?
@@ -95,12 +133,12 @@ final class Trackpad: PinchDevice {
       disable()
       return false
     }
-    pinchState.withLock { $0 = (Pinch(), UUID()) }
+    pinchState.withLock { $0 = ConnectionState(session: UUID()) }
     return true
   }
   func disable() {
     guard let current = connection else { return }
-    pinchState.withLock { $0 = (Pinch(), nil) }
+    pinchState.withLock { $0 = ConnectionState() }
     connection = nil
     current.close()
   }

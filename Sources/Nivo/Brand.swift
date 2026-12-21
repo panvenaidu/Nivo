@@ -1,5 +1,4 @@
 import AppKit
-import SwiftUI
 
 enum Brand {
   // Use a high-contrast template in the menu bar so macOS can tint it
@@ -19,21 +18,4 @@ enum Brand {
     image.accessibilityDescription = "Nivo"
     return image
   }()
-}
-
-struct Wordmark: View {
-  var body: some View {
-    HStack(spacing: 4) {
-      Image(nsImage: NSApp.applicationIconImage)
-        .resizable().interpolation(.high)
-        .frame(width: 32, height: 32)
-        .accessibilityHidden(true)
-      Text("Nivo")
-        .font(.system(size: 22, weight: .semibold, design: .serif))
-        .tracking(-0.6)
-    }
-    .fixedSize()
-    .shadow(color: .black.opacity(0.20), radius: 4, y: 1)
-    .allowsHitTesting(false)
-  }
 }

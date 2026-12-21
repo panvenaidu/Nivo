@@ -15,28 +15,58 @@ struct Grid {
   let rect: CGRect
   let dotsY: CGFloat
   let headerY: CGFloat
+  let enclosure: CGRect
+  let scale: CGFloat
+
   init(_ size: CGSize, deck: Deck, folder: Bool) {
     self.size = size
     self.folder = folder
     top = max(12, deck.safeTop)
     bottom = max(12, deck.safeBottom)
-    columns = folder ? 3 : deck.prefs.density.columns
-    rows = folder ? 3 : deck.prefs.density.rows
+    let homeColumns = deck.prefs.density.columns
+    let homeRows = deck.prefs.density.rows
+    columns = folder ? 3 : homeColumns
+    rows = folder ? 3 : homeRows
+
+    // Both views use the same icon pitch. Caps keep ultrawide displays from
+    // stretching labels and preserve room for the notch and a non-hiding Dock.
     let available = max(200, size.height - top - bottom)
-    let header: CGFloat = min(88, max(56, available * 0.105))
-    let footer: CGFloat = min(64, max(40, available * 0.067))
-    let height = available - header - footer
-    let dy = floor(min(height / CGFloat(rows), folder ? 144 : 188))
-    let dx = floor(min((size.width * 0.91) / CGFloat(columns), dy * (folder ? 1.09 : 1.23)))
+    let ratio = min(available / 1061, size.width / 1500, 1.25)
+    let header = max(56, 73.5 * ratio)
+    let footer = max(48, 137.5 * ratio)
+    let height = max(100, available - header - footer)
+    let dy = floor(min(height / CGFloat(homeRows), 208))
+    let dx = floor(min(size.width * 0.91 / CGFloat(homeColumns), dy * 1.112))
     step = CGSize(width: dx, height: dy)
-    edge = floor(min((dy - 30) * 0.85, dx * 0.70, dy * 0.64))
+    edge = floor(max(12, min(dy - 28, dx * 0.66, dy * 0.58)))
+    scale = min(1.25, edge / 98)
     let w = dx * CGFloat(columns)
     let h = dy * CGFloat(rows)
-    rect = CGRect(
-      x: floor((size.width - w) / 2), y: floor(top + header + (height - h) / 2), width: w, height: h
-    )
-    dotsY = rect.maxY + (folder ? 12 : footer * 0.4)
-    headerY = folder ? rect.minY - 60 : top + header * 0.45
+    let baseX = floor(size.width * 0.5) - (folder ? 1 : 1.5)
+    if folder {
+      let middle = top + available / 2 + 8 * scale
+      let dotInset = max(16, 29 * scale)
+      // On a small screen the label and the dot hit target still need full
+      // height, even when the icon and the panel's margins shrink.
+      let margins = max(128 * scale, 38.5 * scale + 28 + 18 + dotInset)
+      let panelHeight = 2 * dy + edge + margins
+      let panel = CGRect(
+        x: baseX - dx - edge / 2 - 40 * scale,
+        y: middle - panelHeight / 2,
+        width: 2 * dx + edge + 80 * scale,
+        height: panelHeight)
+      enclosure = panel
+      let first = panel.minY + 38.5 * scale + edge / 2 + 14
+      rect = CGRect(x: baseX - w / 2, y: first - dy / 2, width: w, height: h)
+      headerY = max(top + 20, panel.minY - min(74 * scale, (panel.minY - top) / 2))
+      dotsY = panel.maxY - dotInset
+    } else {
+      rect = CGRect(
+        x: baseX - w / 2, y: top + header + floor((height - h) / 2), width: w, height: h)
+      enclosure = rect
+      headerY = top + max(22, 47 * ratio)
+      dotsY = rect.maxY + max(16, 29.5 * ratio)
+    }
   }
   func center(_ index: Int) -> CGPoint {
     CGPoint(
@@ -48,15 +78,15 @@ struct Grid {
     return Int((point.y - rect.minY) / step.height) * columns
       + Int((point.x - rect.minX) / step.width)
   }
-  var enclosure: CGRect {
-    rect.insetBy(dx: -16, dy: -16).union(
-      CGRect(x: rect.minX, y: dotsY, width: rect.width, height: 24))
-  }
   func dot(_ index: Int, count: Int) -> CGPoint {
     CGPoint(
-      x: size.width / 2 + (CGFloat(index) - CGFloat(count - 1) * 0.5) * dotStep(count), y: dotsY)
+      x: (folder ? enclosure.midX : size.width / 2) + (CGFloat(index) - CGFloat(count - 1) * 0.5)
+        * dotStep(count),
+      y: dotsY)
   }
-  func dotStep(_ count: Int) -> CGFloat { min(24, (size.width - 120) / CGFloat(max(1, count))) }
+  func dotStep(_ count: Int) -> CGFloat {
+    min(20, ((folder ? enclosure.width : size.width) - 64) / CGFloat(max(1, count)))
+  }
   func dotIndex(_ point: CGPoint, count: Int) -> Int? {
     guard abs(point.y - dotsY) < 18 else { return nil }
     return (0..<count).first { abs(point.x - dot($0, count: count).x) <= dotStep(count) * 0.5 }
@@ -139,6 +169,12 @@ struct AppMenu: View {
     } else {
       Button("Open") { deck.activate(id) }
       Button("Reveal in Finder") { deck.reveal(id) }
+      if deck.layout.searchOnly.contains(id) {
+        Button("Add to Home Screen") {
+          deck.edit({ $0.move(id, to: deck.page) }, follow: id)
+          deck.clearModes()
+        }
+      }
       Divider()
       if let folder = deck.layout.folders.first(where: { $0.value.apps.contains(id) })?.key {
         Button("Remove from Folder") { deck.removeFromFolder(id, folder: folder) }
