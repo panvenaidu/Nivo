@@ -24,7 +24,6 @@ package enum DefaultPlacement {
   private static let games = ranks(["Chess", "games"])
   private static let helpers: Set<String> = [
     "com.apple.finder", "com.apple.apps.launcher", "com.apple.aboutthismaclauncher",
-    "com.apple.ipainstaller",
   ]
 
   private static func ranks(_ names: [String]) -> [String: Int] {
@@ -37,16 +36,16 @@ package enum DefaultPlacement {
     case other
     case games
     case search
+    case hidden
   }
 
   static func destination(_ app: InstalledApp) -> Destination {
+    if app.isInstaller { return .hidden }
     let id = InstalledApp.identity(app.id)
     if home[id] != nil { return .home }
     if other[id] != nil { return .other }
     if games[id] != nil || FolderNaming.category(of: app) == "Games" { return .games }
-    if helpers.contains(id) || app.url.path.hasPrefix("/System/Library/CoreServices/")
-      || id.hasSuffix("-uninstaller") || id.hasSuffix(".uninstaller")
-    {
+    if helpers.contains(id) || app.url.path.hasPrefix("/System/Library/CoreServices/") {
       return .search
     }
     if app.url.path.hasPrefix("/System/Applications/Utilities/") { return .other }
@@ -61,6 +60,7 @@ package enum DefaultPlacement {
     case .games: return 200 + (games[id] ?? 99)
     case .home: return 300
     case .search: return 400
+    case .hidden: return 500
     }
   }
 }
@@ -76,6 +76,7 @@ extension Layout {
     self = Layout(capacity: capacity)
     let valid = Set(catalog.map(\.id))
     hidden = old.hidden.intersection(valid)
+    hidden.formUnion(catalog.lazy.filter(\.isInstaller).map(\.id))
     var memberships = Set<String>()
     var custom: [String] = []
     if preservingFolders {
@@ -118,6 +119,9 @@ extension Layout {
     case .home:
       append(app.id)
       return
+    case .hidden:
+      hidden.insert(app.id)
+      return
     case .search:
       searchOnly.insert(app.id)
       return
@@ -147,8 +151,11 @@ extension Layout {
     }
   }
 
-  package mutating func reconcileCatalog(_ catalog: [InstalledApp], capacity: Int) {
+  package mutating func reconcileCatalog(
+    _ catalog: [InstalledApp], capacity: Int, hiding: Set<String> = []
+  ) {
     canonicalize(catalog)
+    hidden.formUnion(hiding)
     let known = Set(allApps).union(searchOnly).union(hidden)
     let existing = catalog.map(\.id).filter(known.contains)
     reconcile(existing, capacity: capacity)

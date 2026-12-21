@@ -194,10 +194,16 @@ public struct History: Sendable {
     for i in future.indices { future[i].reconcile(ids, capacity: capacity) }
   }
 
-  package mutating func reconcileCatalog(_ catalog: [InstalledApp], capacity: Int) {
-    layout.reconcileCatalog(catalog, capacity: capacity)
-    for i in previous.indices { previous[i].reconcileCatalog(catalog, capacity: capacity) }
-    for i in future.indices { future[i].reconcileCatalog(catalog, capacity: capacity) }
+  package mutating func reconcileCatalog(
+    _ catalog: [InstalledApp], capacity: Int, hiding: Set<String> = []
+  ) {
+    layout.reconcileCatalog(catalog, capacity: capacity, hiding: hiding)
+    for i in previous.indices {
+      previous[i].reconcileCatalog(catalog, capacity: capacity, hiding: hiding)
+    }
+    for i in future.indices {
+      future[i].reconcileCatalog(catalog, capacity: capacity, hiding: hiding)
+    }
   }
 
   // A catalog update is not a user edit. Keep undo and redo snapshots in

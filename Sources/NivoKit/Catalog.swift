@@ -6,13 +6,29 @@ public struct InstalledApp: Sendable, Equatable {
   public let name: String
   public let bundleID: String
   public let category: String?
+  package let isInstaller: Bool
   public init(id: String, url: URL, name: String, bundleID: String, category: String? = nil) {
     self.id = id
     self.url = url
     self.name = name
     self.bundleID = bundleID
     self.category = category
+    let key = bundleID.lowercased()
+    let role = key.split(whereSeparator: { ".-_".contains($0) }).last
+    isInstaller =
+      key == "com.apple.ipainstaller" || role == "installer" || role == "uninstaller"
+      || Self.installerName(name)
+      || Self.installerName(url.deletingPathExtension().lastPathComponent)
   }
+
+  // Check the localized label and the filename. A bare "Setup" suffix also
+  // belongs to regular macOS utilities, such as Audio MIDI Setup.
+  private static func installerName(_ label: String) -> Bool {
+    let words = label.lowercased().split(whereSeparator: \.isWhitespace)
+    return words.first == "install" || words.first == "uninstall"
+      || words.last == "installer" || words.last == "uninstaller"
+  }
+
   public static let roots = [
     "/System/Applications", "/Applications", NSHomeDirectory() + "/Applications",
     "/System/Library/CoreServices/Applications",
@@ -64,16 +80,28 @@ public struct InstalledApp: Sendable, Equatable {
     return key == "com.apple.campo" ? "com.apple.siri.launcher" : key
   }
 
+  private func preferred(over other: InstalledApp) -> Bool {
+    if isInstaller != other.isInstaller { return !isInstaller }
+    if other.id.lowercased() == "com.apple.campo" && id.lowercased() == "com.apple.siri.launcher" {
+      return true
+    }
+    // Directory sorting puts "App 2.app" before "App.app". Prefer the original
+    // only among siblings with the same identity. Otherwise keep root priority.
+    guard url.deletingLastPathComponent() == other.url.deletingLastPathComponent() else {
+      return false
+    }
+    let prefix = url.deletingPathExtension().lastPathComponent + " "
+    let sibling = other.url.deletingPathExtension().lastPathComponent
+    guard sibling.hasPrefix(prefix) else { return false }
+    let suffix = sibling.dropFirst(prefix.count)
+    return suffix.lowercased() == "copy" || (!suffix.isEmpty && suffix.allSatisfy(\.isNumber))
+  }
+
   package static func organizedCatalog(_ entries: [InstalledApp]) -> [InstalledApp] {
     var unique: [String: InstalledApp] = [:]
     for app in entries {
       let key = identity(app.id)
-      if let old = unique[key] {
-        // Discovery traverses system, shared and user roots in that order.
-        guard old.id.lowercased() == "com.apple.campo",
-          app.id.lowercased() == "com.apple.siri.launcher"
-        else { continue }
-      }
+      if let old = unique[key], !app.preferred(over: old) { continue }
       unique[key] = app
     }
     return unique.values.sorted { a, b in

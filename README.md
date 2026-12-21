@@ -19,10 +19,15 @@ I know I wasn’t the only one who loved Launchpad. If you miss it too, I hope N
 
 ![Nivo showing the app grid with search and page controls](docs/preview.png)
 
+## What’s new in 1.3.1
+
+- Installers and uninstallers are hidden from the grid and search by default. Choose **Settings → Library → Hidden apps → Show** to bring one back. Nivo leaves the files on your Mac.
+- If the same folder contains both an app and a numbered copy with the same bundle identifier, Nivo prefers the original.
+
 ## What’s new in 1.3.0
 
 - **Organized from the start.** The standard grid has seven columns and five rows. **Other** holds built-in utilities, and **Games** collects game apps. The first upgrade keeps your folders together and leaves hidden apps hidden.
-- **Fewer distractions.** A centered search field and a settings gear leave room for your apps. Siri appears once. Find helpers such as About This Mac and iOS App Installer by typing their names. Right-click a result to add it to the grid.
+- **Fewer distractions.** A centered search field and a settings gear leave room for your apps. Siri appears once. Find helpers such as About This Mac by typing their names. Right-click a result to add it to the grid.
 - **Sharper app icons.** Nivo requests full-size artwork for your grid, search results and open folders. It keeps smaller folder previews separate.
 - **Live blur** follows the windows and desktop behind Nivo. Changes to your wallpaper appear automatically wherever the desktop is visible.
 - **Interactive motion** lets you pinch slowly, hold, reverse or flick. Folders expand from their tiles and return to the same spot. Click a dot to jump directly to a page or swipe to follow your fingers.

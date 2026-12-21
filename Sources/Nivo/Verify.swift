@@ -114,9 +114,11 @@ extension Runner {
     if list.contains(where: {$0.id == "com.apple.TextEdit"}) {
       check(grouped.folders[DefaultPlacement.otherID]?.apps.contains("com.apple.TextEdit") == true, "TextEdit starts inside Other")
     }
-    if deck.apps["com.apple.IPAInstaller"] != nil {
-      check(grouped.searchOnly.contains("com.apple.IPAInstaller"), "Installer is available through search only")
-    }
+    let installers = Set(list.filter(\.isInstaller).map(\.id))
+    check(grouped.hidden.isSuperset(of: installers), "First run hides installer helpers")
+    deck.query = "install"
+    check(installers.isDisjoint(with: deck.results), "Installer helpers stay out of search")
+    deck.clearModes()
     if !fixture {
       if games.count == 2 {
         list = games + list.filter { !gameIDs.contains($0.id.lowercased()) }
@@ -450,6 +452,45 @@ extension Runner {
     check(
       two.layout.hidden.contains(first) && !two.layout.allApps.contains(first),
       "Layout survives a fresh library load")
+    do {
+      func entry(_ id: String, _ label: String) -> InstalledApp {
+        InstalledApp(
+          id: id, url: URL(fileURLWithPath: "/Applications/\(label).app"),
+          name: label, bundleID: id)
+      }
+      let client = entry("com.openai.codex", "ChatGPT")
+      let setup = entry("com.openai.codex.installer", "Install ChatGPT")
+      let helper = entry("com.apple.IPAInstaller", "iOS App Installer")
+      let apps = [client, setup, helper]
+      var old = Library()
+      old.organizationVersion = 1
+      old.layout.pages = [[client.id, setup.id]]
+      old.layout.searchOnly = [helper.id]
+      old.fresh = [setup.id]
+      try db.save(JSONEncoder().encode(old))
+      let upgraded = Deck(store: db)
+      upgraded.apply(apps)
+      upgraded.query = "chatgpt"
+      check(
+        upgraded.layout.pages == [[client.id]] && upgraded.results == [client.id]
+          && upgraded.layout.hidden == [setup.id, helper.id] && upgraded.fresh.isEmpty,
+        "Existing libraries keep just ChatGPT on the grid and in search")
+      upgraded.edit { $0.restore(setup.id) }
+      let reloaded = Deck(store: db)
+      reloaded.apply(apps)
+      reloaded.query = "install"
+      check(
+        reloaded.results == [setup.id] && reloaded.layout.hidden == [helper.id],
+        "Show in Settings survives a restart")
+      let incoming = entry("org.example.remover", "Editor Uninstaller")
+      reloaded.apply(apps + [incoming])
+      check(
+        reloaded.layout.hidden == [helper.id, incoming.id] && reloaded.results == [setup.id]
+          && !reloaded.fresh.contains(incoming.id),
+        "Refresh hides new installers without changing an explicit Show")
+    } catch {
+      check(false, "Installer migration fixture failed to save")
+    }
     try? FileManager.default.removeItem(at: testDir)
     if !quick && destination != nil {
       deck.history = History(original)
@@ -465,6 +506,8 @@ extension Runner {
       await shot(launcher, "empty")
       deck.clearModes()
       deck.prefs = Preferences()
+      // Settings should show the actual hidden and search-only sections.
+      deck.history = History(grouped)
       for mode in ["light", "dark"] {
         for pane in Pane.allCases {
           let win = NSWindow(

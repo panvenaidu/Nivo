@@ -70,6 +70,7 @@ struct Preferences: Codable, Equatable {
   var shortcut = Shortcut.option
 }
 struct Library: Codable {
+  static let installerFilterVersion = 2
   var layout = NivoKit.Layout()
   var prefs = Preferences()
   var usage: [String: Int] = [:]
@@ -245,19 +246,24 @@ final class Deck {
       let known = Set(layout.allApps).union(layout.hidden).union(layout.searchOnly)
       fresh.formUnion(Set(ids).subtracting(known))
     }
+    let installers = Set(entries.lazy.filter(\.isInstaller).map(\.id))
     fresh.formIntersection(ids)
+    fresh.subtract(installers)
     initial = false
     catalog = entries
     apps = Dictionary(uniqueKeysWithValues: entries.map { ($0.id, $0) })
     terms = entries.map { Term($0.id, $0.name) }
     icons.removeAll()
     let capacity = prefs.density.capacity
-    history.reconcileCatalog(entries, capacity: capacity)
+    // Migrate existing placements once. After that, Show in Settings wins
+    // across refreshes and restarts, while new installers start hidden.
+    let migrate = (organizationVersion ?? 0) < Library.installerFilterVersion
+    history.reconcileCatalog(entries, capacity: capacity, hiding: migrate ? installers : [])
     if upgrade {
       history.edit { $0.organize(entries, capacity: capacity, preservingFolders: true) }
       page = 0
     }
-    organizationVersion = 1
+    if migrate { organizationVersion = Library.installerFilterVersion }
     history.refreshSuggestedNames(using: apps)
     validate()
     save()

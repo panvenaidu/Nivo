@@ -47,9 +47,9 @@ private func fixture(_ entries: [InstalledApp] = mixed, capacity: Int = 9) -> La
     ])
   #expect(games.name == "Games")
   #expect(games.apps == ["com.apple.Chess", "com.apple.games", "io.example.racer"])
-  #expect(l.searchOnly == ["com.apple.IPAInstaller", "com.apple.AboutThisMacLauncher"])
-  #expect(l.hidden.isEmpty)
-  #expect(l.allApps.count + l.searchOnly.count == mixed.count)
+  #expect(l.searchOnly == ["com.apple.AboutThisMacLauncher"])
+  #expect(l.hidden == ["com.apple.IPAInstaller"])
+  #expect(l.allApps.count + l.searchOnly.count + l.hidden.count == mixed.count)
   #expect(fixture(mixed.reversed()) == l)
 }
 
@@ -93,21 +93,104 @@ private func fixture(_ entries: [InstalledApp] = mixed, capacity: Int = 9) -> La
 }
 
 @Test func searchOnlyItemsCanBePinnedGroupedAndHidden() {
-  var layout = fixture()
+  let finder = "com.apple.finder"
+  let entries = mixed + [item(finder)]
+  var layout = fixture(entries)
   let system = "com.apple.AboutThisMacLauncher"
-  let ios = "com.apple.IPAInstaller"
   layout.move(system, to: 0)
   #expect(layout.page(of: system) == 0)
   #expect(!layout.searchOnly.contains(system))
-  layout.hide(ios)
-  #expect(layout.hidden.contains(ios))
-  #expect(!layout.searchOnly.contains(ios))
-  layout.restore(ios)
-  layout.group(ios, with: DefaultPlacement.otherID)
-  layout.reconcileCatalog(InstalledApp.organizedCatalog(mixed), capacity: 9)
-  #expect(layout.folders[DefaultPlacement.otherID]?.apps.last == ios)
+  #expect(layout.searchOnly.contains(finder))
+  layout.hide(finder)
+  #expect(layout.hidden.contains(finder))
+  #expect(!layout.searchOnly.contains(finder))
+  layout.restore(finder)
+  layout.group(finder, with: DefaultPlacement.otherID)
+  layout.reconcileCatalog(InstalledApp.organizedCatalog(entries), capacity: 9)
+  #expect(layout.folders[DefaultPlacement.otherID]?.apps.last == finder)
   #expect(layout.searchOnly.isEmpty)
-  #expect(layout.allApps.count == mixed.count)
+  #expect(layout.allApps.count + layout.hidden.count == entries.count)
+}
+
+@Test func installersAreHiddenWithoutHidingTheirAppsOrSetupUtilities() {
+  let installers = [
+    item("com.openai.codex.installer", name: "Install ChatGPT"),
+    item("com.apple.IPAInstaller", name: "Paquets"),
+    item("org.suite.helper-UNINSTALLER", name: "Utility"),
+    item("org.example.helper", name: "Install Editor", category: "games"),
+    item("org.example.cleanup", name: "Uninstall Editor"),
+    item("org.example.remove", name: "Editor Uninstaller"),
+    item("org.example.localized", name: "Editeur", path: "/Applications/Editor Installer.app"),
+  ]
+  let apps = [
+    item("com.openai.codex", name: "ChatGPT"),
+    item("com.apple.audio.AudioMIDISetup", name: "Audio MIDI Setup"),
+    item("com.apple.FolderActionsSetup", name: "Folder Actions Setup"),
+    item("org.example.installer.tools", name: "Installer Tools"),
+    item("org.example.installations", name: "Installations"),
+  ]
+  let layout = fixture(apps + installers)
+  #expect(layout.hidden == Set(installers.map(\.id)))
+  #expect(layout.searchOnly.isEmpty)
+  #expect(Set(layout.allApps) == Set(apps.map(\.id)))
+}
+
+@Test func numberedCopiesPreferTheOriginalOnlyForTheSameAppInTheSameFolder() {
+  let id = "org.example.browser"
+  let app = item(id, name: "Browser", path: "/Applications/Browser.app")
+  let numbered = item(id, name: "Browser 2", path: "/Applications/Browser 2.app")
+  let copy = item(id, name: "Browser copy", path: "/Applications/Browser copy.app")
+  let user = item(id, name: "Browser", path: "/Users/test/Applications/Browser.app")
+  let other = item("com.example.other", name: "Browser 3", path: "/Applications/Browser 3.app")
+  let installer = item(id, name: "Install Browser", path: "/Applications/Install Browser.app")
+  #expect(InstalledApp.organizedCatalog([numbered, copy, app, other]) == [app, other])
+  #expect(InstalledApp.organizedCatalog([app, numbered, copy]) == [app])
+  #expect(InstalledApp.organizedCatalog([numbered, user]) == [numbered])
+  #expect(InstalledApp.organizedCatalog([installer, app]) == [app])
+  #expect(InstalledApp.organizedCatalog([app, installer]) == [app])
+}
+
+@Test func migrationKeepsPagesCustomFoldersAndUndoHistory() throws {
+  let client = item("com.openai.codex", name: "ChatGPT")
+  let installer = item("com.openai.codex.installer", name: "Install ChatGPT")
+  let uninstaller = item("org.example.uninstaller")
+  let ios = item("com.apple.IPAInstaller")
+  let entries = InstalledApp.organizedCatalog([
+    client, installer, uninstaller, ios, item("a"), item("b"), item("hidden"),
+  ])
+  var layout = Layout()
+  layout.pages = [["group", client.id], [installer.id, "b"]]
+  layout.folders["group"] = Group("Media", ["a", uninstaller.id])
+  layout.searchOnly = [ios.id]
+  layout.hidden = ["hidden"]
+  var history = History(layout)
+  history.edit { $0.rename("group", to: "Productivity") }
+  history.edit { $0.move("b", to: 0) }
+  history.undo()
+  let helpers = Set(entries.filter(\.isInstaller).map(\.id))
+  history.reconcileCatalog(entries, capacity: 35, hiding: helpers)
+  #expect(history.layout.pages == [["group", client.id], ["b"]])
+  #expect(history.layout.folders["group"] == Group("Productivity", ["a"]))
+  #expect(history.layout.hidden == helpers.union(["hidden"]))
+  #expect(history.layout.searchOnly.isEmpty)
+  history.undo()
+  #expect(history.layout.folders["group"] == Group("Media", ["a"]))
+  #expect(history.layout.hidden == helpers.union(["hidden"]))
+  history.redo()
+  history.redo()
+  #expect(history.layout.pages == [["group", client.id, "b"]])
+  #expect(history.layout.hidden == helpers.union(["hidden"]))
+
+  history.edit { $0.restore(installer.id) }
+  var saved = try JSONDecoder().decode(Layout.self, from: JSONEncoder().encode(history.layout))
+  let incoming = item("new.installer")
+  let updated = InstalledApp.organizedCatalog(entries + [incoming])
+  saved.reconcileCatalog(updated, capacity: 35)
+  #expect(saved.allApps.filter { $0 == installer.id }.count == 1)
+  #expect(!saved.hidden.contains(installer.id))
+  #expect(saved.hidden.contains(incoming.id))
+  saved.organize(updated, capacity: 35, preservingFolders: false)
+  #expect(saved.hidden == helpers.union(["hidden", incoming.id]))
 }
 
 @Test func refreshRespectsUserChangesAndHandlesNewAppsAcrossUndo() {
@@ -160,13 +243,19 @@ private func fixture(_ entries: [InstalledApp] = mixed, capacity: Int = 9) -> La
 }
 
 @Test func aSingleLetterFavorsNamesAndWordBoundaries() {
-  let names = ["Safari", "Siri", "Stocks", "App Store", "MainStage", "ColorSync Utility", "Books",
-    "About This Mac", "Music", "Visual Studio Code"]
+  let names = [
+    "Safari", "Siri", "Stocks", "App Store", "MainStage", "ColorSync Utility", "Books",
+    "About This Mac", "Music", "Visual Studio Code",
+  ]
   let terms = names.map { Term($0, $0) }
   let matches = Term.find("s", in: terms, usage: [:])
   #expect(matches.first == "Safari")
-  #expect(Set(matches) == Set(["Safari", "Siri", "Stocks", "App Store", "MainStage",
-    "ColorSync Utility", "Visual Studio Code"]))
+  #expect(
+    Set(matches)
+      == Set([
+        "Safari", "Siri", "Stocks", "App Store", "MainStage",
+        "ColorSync Utility", "Visual Studio Code",
+      ]))
   #expect(Term.find("s", in: terms, usage: ["Siri": 45]).first == "Siri")
   #expect(Term.find("sic", in: terms, usage: [:]).first == "Music")
   #expect(Term.find("k", in: terms, usage: [:]).contains("Books"))

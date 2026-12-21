@@ -211,7 +211,7 @@ struct SettingsView: View {
       Text("Hidden apps")
     } footer: {
       Text(
-        "Right-click an app in the launcher to hide it. Nivo only changes its own layout. Your apps stay where they are."
+        "Nivo hides installers and uninstallers by default. Right-click any other app to hide it. Hidden apps stay on your Mac and won’t appear in Nivo’s grid or search."
       )
     }
   }
