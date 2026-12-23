@@ -136,3 +136,7 @@ The script signs the app and disk image locally, checks the mounted app, and pri
 The feature reference was the [public Starbow demo](https://starbow.app/) and [FAQ](https://starbow.app/FAQ). This independent app contains original code, branding and icon layers. It does not load or require the reference app. Platform icon images come from the user's installed apps.
 
 The optional gesture adapter uses private framework conventions described in [MultitouchSupport declarations](https://github.com/lauschue/Remotastic/blob/main/MultitouchSupport.h) and [Glisse's layout notes](https://github.com/crimsondhakx/glisse). The adapter is isolated in Trackpad.swift. Gesture classification lives in NivoKit/Pinch.swift. PinchRecovery.swift handles reconnection. The tests cover synthetic gesture samples, delayed device availability, overlapping wake events, dropped connections and cancellation. Physical trackpad behavior, accessibility badge coverage and login startup should be checked on the intended Mac if enabled.
+
+## License
+
+Nivo is open source under the [MIT License](LICENSE).
